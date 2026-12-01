@@ -14,7 +14,7 @@ export const TYPES = [['printen', 'Printen'], ['ontwerp', 'Ontwerp'], ['aanpassi
 let teller = 0;
 export const nieuweRegel = (type = 'printen') => ({
   sleutel: `r${++teller}`, type, omschrijving: '',
-  printer_id: '', tijd_u: '', tijd_m: '', aantal: '1', voorbereiding_min: '', nabewerking_min: '', materialen: [{ keuze: '', gram: '' }], onderdelen: [],
+  printer_id: '', tijd_u: '', tijd_m: '', aantal: '1', voorbereiding_min: '', nabewerking_min: '', materialen: [{ keuze: '', gram: '' }], onderdelen: [], filament_klant: false,
   minuten: '', tarief: '', artikel_id: '', bedrag: '', per_stuk: false, handmatig_bedrag: '', afbeelding: '',
   slicer_bijlage_id: null, slicer_plaat: null, slicer_bestandsnaam: '', per_plaat: '', korting: {},
 });
@@ -58,6 +58,7 @@ export function naarApi(r) {
     const maal = (v, f) => { const x = nr(v); return x === null || f === 1 ? x : r4(Number(x) * f); };
     return { ...basis, afbeelding: r.afbeelding || null, slicer_bijlage_id: r.slicer_bijlage_id || null, slicer_plaat: r.slicer_bijlage_id ? r.slicer_plaat || null : null, printer_id: r.printer_id || null, aantal: nr(r.aantal) ?? 1, tijd_min: r4((u * 60 + m) * n), artikel_id: r.artikel_id || null,
       per_stuk: !!r.per_stuk, per_plaat: nr(r.per_plaat), plaat_van: r.plaat_van || null,
+      filament_klant: !!r.filament_klant,   // 01-12: filament van de klant (kost €0)
       // 21-11: onderdelen per stuk (sleutelring…), in de prijs van deze regel
       onderdelen: (r.onderdelen || []).filter(o => o.artikel_id).map(o => ({ artikel_id: Number(o.artikel_id), aantal: nr(o.aantal) ?? 1 })),
       voorbereiding_min: maal(r.voorbereiding_min, pl), nabewerking_min: maal(r.nabewerking_min, nb),
@@ -119,7 +120,7 @@ export function vanApi(r) {
       materialen: (r.materialen || []).length
         ? r.materialen.map(x => ({ keuze: x.artikel_id ? `a:${x.artikel_id}` : `p:${x.filament_type_id}`, gram: deel(x.gram, n) }))
         : [{ keuze: '', gram: '' }],
-      onderdelen: (r.onderdelen || []).map(o => ({ artikel_id: String(o.artikel_id), aantal: alsInvoer(o.aantal ?? 1) })) });
+      onderdelen: (r.onderdelen || []).map(o => ({ artikel_id: String(o.artikel_id), aantal: alsInvoer(o.aantal ?? 1) })), filament_klant: !!r.filament_klant });
   } else if (r.type === 'ontwerp' || r.type === 'aanpassing') {
     Object.assign(f, { minuten: alsInvoer(r.minuten), tarief: alsInvoer(r.tarief) });
   } else if (r.type === 'artikel') {
@@ -327,6 +328,8 @@ export default function RegelEditor({ regels, onWijzig, uitkomst, printers, fila
                     </div>
                   ))}
                   <button type="button" className="linkish" onClick={() => zet(i, { materialen: [...r.materialen, { keuze: '', gram: '' }] })}>+ kleur (multicolor)</button>
+                  <label className="vinkje" title="De klant levert het filament: kies het toch (kleur en gram, voor de printopdracht en de offerte), maar het kost niets. Op de offerte komt hoeveel de klant moet aanleveren (+ 10 % reserve).">
+                    <input type="checkbox" checked={!!r.filament_klant} disabled={alleenLezen} onChange={e => zet(i, { filament_klant: e.target.checked })} /> Filament aangeleverd door de klant (kost € 0)</label>
                 </div>
                 {onderdeelKeuze && (
                   <div className="materialen" title="Per geprint stuk, bv. 1 sleutelring per sleutelhanger: zit in de prijs van deze regel (geen aparte regel op de offerte) en gaat bij de levering uit voorraad">

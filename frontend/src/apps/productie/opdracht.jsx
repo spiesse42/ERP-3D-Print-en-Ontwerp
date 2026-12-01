@@ -271,9 +271,11 @@ export function BevestigDialoog({ o, mat: matVan = null, onSluit, onKlaar }) {
 
 // ── Samen op één plaat (23-10) ───────────────────────────────────────────
 // Badge bij een opdracht die met andere op één plaat ligt.
+// 01-12: ook "filament klant" (filament aangeleverd door de klant: die rol laden, niet uit eigen voorraad)
 export function PlaatBadge({ o }) {
-  if (!o.plaat) return null;
-  return <span className="badge b-neutral" style={{ marginLeft: 6 }} title={`Samen op één plaat: ${o.plaat.leden.map(l => l.naam).join(', ')}`}>plaat · {o.plaat.leden.length} producten</span>;
+  const klant = o.filament_klant ? <span className="badge b-warn" style={{ marginLeft: 6 }} title="Filament aangeleverd door de klant: laad de rol van de klant (niet uit je eigen voorraad)">filament klant</span> : null;
+  if (!o.plaat) return klant;
+  return <>{klant}<span className="badge b-neutral" style={{ marginLeft: 6 }} title={`Samen op één plaat: ${o.plaat.leden.map(l => l.naam).join(', ')}`}>plaat · {o.plaat.leden.length} producten</span></>;
 }
 // De hele plaat bevestigen: per product het aantal goede stuks; wat mislukte,
 // wordt opnieuw gepland (op wens weer samen op één plaat).

@@ -119,7 +119,7 @@ export function productiekost(db, opdracht, goed = opdracht.aantal_goed, { mater
     : (materialen ?? db.prepare('SELECT artikel_id, filament_type_id, gram FROM printopdracht_materialen WHERE printopdracht_id = ?').all(opdracht.id));
   for (const m of mat) {
     if (!m.gram) continue;
-    const kg = kostPerKg(db, m);
+    const kg = regel?.filament_klant ? 0 : kostPerKg(db, m);   // 01-12: filament van de klant
     const naam = filamentNaam(db, m);
     gram += m.gram * deel;
     if (kg == null) { ontbreekt.push(`inkoopprijs filament ${naam} (Voorraad → artikel → inkoopprijs)`); voegFilamentToe(filamenten, naam, m.gram * deel, 0); continue; }
@@ -168,7 +168,7 @@ export function schatOpdracht(db, o) {
   const filamenten = [];
   for (const m of o.materialen || []) {
     if (!m.gram) continue;
-    const kg = kostPerKg(db, m);
+    const kg = regel?.filament_klant ? 0 : kostPerKg(db, m);   // 01-12: filament van de klant
     gram += m.gram * deel;
     const f = kg == null ? 0 : m.gram * deel / 1000 * kg;
     if (kg == null) ontbreekt.push(`inkoopprijs filament ${m.naam || ''}`.trim()); else filament += f;

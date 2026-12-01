@@ -84,7 +84,7 @@ export function leesRegels(lijst) {
     if (!REGELTYPES.includes(r?.type)) throw new DomeinFout(`${nr}: onbekend soort regel`);
     const leeg = { aantal: null, printer_id: null, tijd_min: null, voorbereiding_min: null, nabewerking_min: null,
       minuten: null, tarief: null, artikel_id: null, bedrag: null, per_stuk: 0, materialen: [], afbeelding: null,
-      slicer_bijlage_id: null, slicer_plaat: null, per_plaat: null, plaat_van: null, onderdelen: null };
+      slicer_bijlage_id: null, slicer_plaat: null, per_plaat: null, plaat_van: null, onderdelen: null, filament_klant: 0 };
     const korting = leesKorting(r.korting, r.type, nr);
     const basis = { ...leeg, id: Number.isInteger(r.id) ? r.id : null, type: r.type, omschrijving: tekst(r.omschrijving),
       handmatig_bedrag: r.type === 'korting' ? null : nietNegatief(r.handmatig_bedrag, `${nr}: eindbedrag`),
@@ -107,6 +107,8 @@ export function leesRegels(lijst) {
         tijd_min: nietNegatief(r.tijd_min, `${nr}: printtijd`) ?? 0,
         voorbereiding_min: nietNegatief(r.voorbereiding_min, `${nr}: voorbereiding`),
         nabewerking_min: nietNegatief(r.nabewerking_min, `${nr}: nabewerking`),
+        // 01-12: filament aangeleverd door de klant (kost €0, wel gekozen)
+        filament_klant: r.filament_klant ? 1 : 0,
         // 21-11: onderdelen per stuk (sleutelring…), zitten in de prijs van deze regel
         onderdelen: (lijst => (lijst.length ? JSON.stringify(lijst) : null))((Array.isArray(r.onderdelen) ? r.onderdelen : []).map(o => {
           const a = id(o?.artikel_id, 'onderdeel');
@@ -133,7 +135,7 @@ export function leesRegels(lijst) {
 // ── regels bewaren: bestaande id's behouden (leveringen/printopdrachten
 // verwijzen er later naar), nieuwe toevoegen, weggelaten regels schrappen.
 const KOL = ['type', 'omschrijving', 'aantal', 'printer_id', 'tijd_min', 'voorbereiding_min', 'nabewerking_min',
-  'minuten', 'tarief', 'artikel_id', 'bedrag', 'per_stuk', 'handmatig_bedrag', 'afbeelding', 'slicer_bijlage_id', 'slicer_plaat', 'per_plaat', 'korting', 'plaat_van', 'onderdelen'];
+  'minuten', 'tarief', 'artikel_id', 'bedrag', 'per_stuk', 'handmatig_bedrag', 'afbeelding', 'slicer_bijlage_id', 'slicer_plaat', 'per_plaat', 'korting', 'plaat_van', 'onderdelen', 'filament_klant'];
 export function bewaarRegels(db, dossierId, regels) {
   const soort = db.prepare('SELECT soort FROM dossiers WHERE id = ?').get(dossierId)?.soort;
   for (const [i, r] of regels.entries()) {
@@ -197,8 +199,9 @@ export function leesRegelsVan(db, dossierId) {
     FROM dossier_regels WHERE dossier_id = ? ORDER BY volgorde, id`).all(dossierId);
   const mat = db.prepare('SELECT artikel_id, filament_type_id, gram FROM dossier_regel_materialen WHERE regel_id = ? ORDER BY volgorde, id');
   // onderdelen enkel als er zijn (anders verschillen regels van oude offertes)
-  return regels.map(({ werkelijk_uren, werkelijk_kwh, onderdelen, ...r }) => ({ ...r, per_stuk: !!r.per_stuk, korting: leesJson(r.korting),
+  return regels.map(({ werkelijk_uren, werkelijk_kwh, onderdelen, filament_klant, ...r }) => ({ ...r, per_stuk: !!r.per_stuk, korting: leesJson(r.korting),
     ...(leesJson(onderdelen)?.length ? { onderdelen: leesJson(onderdelen) } : {}),
+    ...(filament_klant ? { filament_klant: true } : {}),
     ...(r.type === 'printen' ? { werkelijk: { uren: werkelijk_uren, kwh: werkelijk_kwh } } : {}),
     materialen: r.type === 'printen' ? mat.all(r.id).map(m => ({
       ...(m.artikel_id ? { artikel_id: m.artikel_id } : { filament_type_id: m.filament_type_id }), gram: m.gram })) : [] }));
