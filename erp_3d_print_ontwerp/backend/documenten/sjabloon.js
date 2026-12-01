@@ -41,7 +41,7 @@ export function documentHtml({ soort, nummer, datum, info = [], inhoud, opmerkin
   const rijen = regels.map(r => `
     <tr>
       <td class="n">${getal(r.aantal)}</td>
-      <td>${r.afbeelding ? `<div class="met-afb"><img class="afb" src="${esc(r.afbeelding)}" alt=""><div>` : ''}${esc(r.omschrijving)}${toonUren && r.uren ? `<div class="sub">printtijd ${getal(r.uren)} u</div>` : ''}${r.afbeelding ? '</div></div>' : ''}</td>
+      <td>${r.afbeelding ? `<div class="met-afb"><img class="afb" src="${esc(r.afbeelding)}" alt=""><div>` : ''}${esc(r.omschrijving)}${r.notitie ? `<div class="sub">${esc(r.notitie)}</div>` : ''}${toonUren && r.uren ? `<div class="sub">printtijd ${getal(r.uren)} u</div>` : ''}${r.afbeelding ? '</div></div>' : ''}</td>
       <td class="r">${euro(r.per_stuk)}</td>
       ${metBtw ? `<td class="r">${btwCel}</td>` : ''}
       <td class="r">${euro(r.bedrag)}</td>

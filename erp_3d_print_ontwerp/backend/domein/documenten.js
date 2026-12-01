@@ -62,6 +62,16 @@ export function werkbonVan(db, dossierId) {
 const STANDAARD_LABEL = { printen: 'Printwerk', ontwerp: 'Ontwerp', aanpassing: 'Aanpassing', extra: 'Extra kost', korting: 'Korting' };
 // 15-10: "Korting 10 %" als er geen omschrijving is
 const kortingLabel = r => (r.type === 'korting' && r.korting?.totaal?.soort === 'pct' ? `Korting ${String(r.korting.totaal.waarde).replace('.', ',')} %` : null);
+// 01-12: "Filament aangeleverd door de klant: PLA Zwart ± 650 g (+ 10 % reserve: 715 g)"
+export const RESERVE_PCT = 10;
+export function klantFilamentTekst(materialen) {
+  const lijst = (materialen || []).filter(m => Number(m.gram) > 0);
+  const getal = n => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  const delen = lijst.map(m => `${m.naam || 'filament'} ± ${getal(Number(m.gram))} g`);
+  const tot = lijst.reduce((t, m) => t + Number(m.gram), 0);
+  return `Filament aangeleverd door de klant${delen.length ? `: ${delen.join(', ')} (+ ${RESERVE_PCT} % reserve: ${getal(tot * (1 + RESERVE_PCT / 100))} g in totaal)` : ''}`;
+}
+
 export function documentInhoud(db, dossier, berekening) {
   const regels = berekening.regels.map(r => {
     const b = r._berekend || {};
@@ -75,6 +85,8 @@ export function documentInhoud(db, dossier, berekening) {
       afbeelding: r.type === 'printen' ? r.afbeelding || null : null,
       // 17-11: soort regel, om de printregels op de offerte samen te voegen
       soort: r.type,
+      // 01-12: filament van de klant: wat en hoeveel aan te leveren
+      ...(r.type === 'printen' && r.filament_klant ? { notitie: klantFilamentTekst(r.materialen) } : {}),
     };
   });
   return {
@@ -104,7 +116,8 @@ export function printregelsInhoud(inhoud, omschrijving) {
   const print = inhoud.regels.filter(r => r.soort === 'printen');
   if (!o || print.length === 0) return inhoud;
   const bedrag = print.some(r => r.bedrag == null) ? null : Math.round(print.reduce((t, r) => t + Number(r.bedrag), 0) * 100) / 100;
-  const een = { omschrijving: o, aantal: 1, per_stuk: bedrag, bedrag, uren: null, afbeelding: null, soort: 'printen' };
+  const notities = print.map(r => r.notitie).filter(Boolean);
+  const een = { omschrijving: o, aantal: 1, per_stuk: bedrag, bedrag, uren: null, afbeelding: null, soort: 'printen', ...(notities.length ? { notitie: notities.join('; ') } : {}) };
   const regels = [];
   for (const r of inhoud.regels) {
     if (r.soort !== 'printen') regels.push(r);
