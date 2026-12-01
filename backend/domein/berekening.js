@@ -59,6 +59,8 @@ export function verrijk(db, regels, { filamentInkoop = false, onderdelen = true,
       const printer = r.printer_id ? q.printer.get(r.printer_id) ?? null : null;
       const materialen = (Array.isArray(r.materialen) ? r.materialen : []).map(m => {
         const pg = prijsgroep(db, m);
+        // 01-12: filament van de klant: naam en gram blijven, prijs 0
+        if (r.filament_klant) return { ...m, naam: pg?.naam ?? m.naam ?? null, prijs_per_kg: 0, inkoop_per_kg: 0, klant: true };
         if (filamentInkoop) {
           const kg = pg ? kostPerKg(db, m) : null;
           return { ...m, naam: pg?.naam ?? m.naam ?? null, prijs_per_kg: kg == null ? null : Math.round(kg * 100) / 100, prijs_bron: 'inkoop' };
@@ -113,7 +115,7 @@ function voegKostToe(db, uit, regels, t) {
     (regels[i]?.materialen || []).forEach((m, j) => {
       const gram = Number(String(m.gram ?? '').replace(',', '.')) || 0;
       if (!gram || !(m.artikel_id || m.filament_type_id)) return;
-      const kg = kostPerKg(db, m);
+      const kg = regels[i]?.filament_klant ? 0 : kostPerKg(db, m);   // 01-12: filament van de klant
       const f = kg == null ? 0 : gram / 1000 * kg;
       gramTot += gram;
       if (kg == null) ontbreekt.push('inkoopprijs filament'); else filament += f;
