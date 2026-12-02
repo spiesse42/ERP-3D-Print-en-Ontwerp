@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import FilamentKeuze from '../../components/FilamentKeuze.jsx';
 import { api } from '../../lib/api.js';
 import { slicerVoorUpload, teGrootOmTeBewaren, MAX_SLICER_MB } from '../../lib/slicerbestand.js';
 import { useOmgeving, Dialoog } from '../../schil/Omgeving.jsx';
@@ -109,11 +110,8 @@ export default function SlicerDialoog({ printers, filamenten, prijsgroepen, onTo
                 {p.filamenten.map((f, k) => (
                   <div className="rij" key={k}>
                     <span className="kleurstip" style={{ background: f.kleur || 'transparent' }} title={f.kleur || ''} />
-                    <select className={`inp${!f.keuze || !f.zeker ? ' let-op' : ''}`} aria-label={`Filament ${k + 1} van plaat ${p.nummer}`} value={f.keuze} disabled={!p.mee} onChange={e => zetFil(i, k, e.target.value)}>
-                      <option value="">{f.profiel || `${f.merk || ''} ${f.type || ''}`.trim() || 'Filament'}: kies…</option>
-                      <optgroup label="Filament (merk · type · kleur)">{filamenten.map(a => <option key={`a${a.id}`} value={`a:${a.id}`}>{a.weergave}</option>)}</optgroup>
-                      <optgroup label="Enkel prijsgroep (merk · type)">{(prijsgroepen || []).map(g => <option key={`p${g.id}`} value={`p:${g.id}`}>{g.merk} {g.materiaal}</option>)}</optgroup>
-                    </select>
+                    <FilamentKeuze className={!f.keuze || !f.zeker ? 'let-op' : ''} ariaLabel={`Filament ${k + 1} van plaat ${p.nummer}`} value={f.keuze} disabled={!p.mee}
+                      onChange={v => zetFil(i, k, v)} filamenten={filamenten} prijsgroepen={prijsgroepen} leeg={`${f.profiel || `${f.merk || ''} ${f.type || ''}`.trim() || 'Filament'}: kies…`} />
                     <span className="num">{naarInvoer(f.gram)} g</span>
                   </div>
                 ))}

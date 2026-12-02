@@ -2,6 +2,7 @@
 // nu, dossiers/offertes/werkbonnen in stap 5. De berekening zelf gebeurt
 // ALTIJD in de backend (POST /api/bereken): één rekenmotor, geen kopie hier.
 import { useEffect, useRef, useState } from 'react';
+import FilamentKeuze from './FilamentKeuze.jsx';
 import { api, BASE } from '../lib/api.js';
 import Icoon from '../schil/Icoon.jsx';
 import NieuwArtikelDialoog from './NieuwArtikelDialoog.jsx';
@@ -318,11 +319,7 @@ export default function RegelEditor({ regels, onWijzig, uitkomst, printers, fila
                 <div className="materialen">
                   {r.materialen.map((m, k) => (
                     <div className="materiaal" key={k}>
-                      <select className="inp" aria-label={`Filament ${k + 1}`} value={m.keuze} onChange={e => zetMat(i, k, { keuze: e.target.value })}>
-                        <option value="">Filament kiezen…</option>
-                        <optgroup label="Filament (merk · type · kleur)">{(filamenten || []).map(f => <option key={`a${f.id}`} value={`a:${f.id}`}>{f.weergave}</option>)}</optgroup>
-                        <optgroup label="Enkel prijsgroep (merk · type)">{(prijsgroepen || []).map(g => <option key={`p${g.id}`} value={`p:${g.id}`}>{g.merk} {g.materiaal}</option>)}</optgroup>
-                      </select>
+                      <FilamentKeuze ariaLabel={`Filament ${k + 1}`} value={m.keuze} onChange={v => zetMat(i, k, { keuze: v })} filamenten={filamenten} prijsgroepen={prijsgroepen} disabled={alleenLezen} />
                       <span className="unit"><input className="inp num" inputMode="decimal" aria-label={`Gewicht filament ${k + 1}`} placeholder={r.per_stuk ? 'g/stuk' : perPlaat(r) ? 'g/plaat' : 'gram'} value={m.gram} onChange={e => zetMat(i, k, { gram: e.target.value })} /><span>g</span></span>
                       {r.materialen.length > 1 && <button type="button" className="btn ghost" aria-label="Kleur weghalen" onClick={() => zet(i, { materialen: r.materialen.filter((_, j) => j !== k) })}><Icoon naam="kruis" maat={12} /></button>}
                     </div>
