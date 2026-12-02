@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import FilamentKeuze from '../../components/FilamentKeuze.jsx';
 import { api, BASE } from '../../lib/api.js';
 import { useData } from '../../schil/useData.js';
 import { useOmgeving } from '../../schil/Omgeving.jsx';
@@ -133,11 +134,7 @@ export default function Printprofiel({ id, naam = '', gewicht = null, onBijprint
         <span className="lbl">Filament per stuk</span>
         {pl.materialen.map((m, k) => (
           <div className="materiaal" key={k} style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
-            <select className="inp" aria-label={`Filament ${k + 1}`} value={m.keuze} onChange={e => zetMat(k, { keuze: e.target.value })}>
-              <option value="">Filament kiezen…</option>
-              <optgroup label="Filament (merk · type · kleur)">{filamenten.map(a => <option key={`a${a.id}`} value={`a:${a.id}`}>{a.weergave}</option>)}</optgroup>
-              <optgroup label="Enkel prijsgroep (kleur kies je per dossier)">{(groepen || []).map(g => <option key={`p${g.id}`} value={`p:${g.id}`}>{g.merk} {g.materiaal}</option>)}</optgroup>
-            </select>
+            <FilamentKeuze ariaLabel={`Filament ${k + 1}`} value={m.keuze} onChange={v => zetMat(k, { keuze: v })} filamenten={filamenten} prijsgroepen={groepen} groepLabel="Enkel prijsgroep (kleur kies je per dossier)" />
             <span className="unit"><input className="inp num" inputMode="decimal" aria-label={`Gram per stuk filament ${k + 1}`} placeholder="g/stuk" value={m.gram} onChange={e => zetMat(k, { gram: e.target.value })} /><span>g</span></span>
             {pl.materialen.length > 1 && <button type="button" className="btn ghost" aria-label="Kleur weghalen" onClick={() => zetPl({ materialen: pl.materialen.filter((_, j) => j !== k) })}><Icoon naam="kruis" maat={12} /></button>}
           </div>
@@ -183,11 +180,8 @@ function LetterTabel({ f, setF, printers, filamenten, groepen }) {
             {(printers || []).filter(p => p.actief).map(p => <option key={p.id} value={p.id}>{p.naam}</option>)}
           </select></div>
         <div><label htmlFor="lp-fil">Filament (voor de kost)</label>
-          <select id="lp-fil" className="inp" value={fil} onChange={e => setF(x => ({ ...x, platen: x.platen.map(q => ({ ...q, materialen: [{ keuze: e.target.value, gram: alsInvoer(Math.round(g(q) * 100) / 100) }] })) }))}>
-            <option value="">Filament kiezen…</option>
-            <optgroup label="Enkel prijsgroep (kleur per bestelling)">{(groepen || []).map(x => <option key={`p${x.id}`} value={`p:${x.id}`}>{x.merk} {x.materiaal}</option>)}</optgroup>
-            <optgroup label="Filament (merk · type · kleur)">{(filamenten || []).map(a => <option key={`a${a.id}`} value={`a:${a.id}`}>{a.weergave}</option>)}</optgroup>
-          </select></div>
+          <FilamentKeuze id="lp-fil" value={fil} onChange={v => setF(x => ({ ...x, platen: x.platen.map(q => ({ ...q, materialen: [{ keuze: v, gram: alsInvoer(Math.round(g(q) * 100) / 100) }] })) }))}
+            filamenten={filamenten} prijsgroepen={groepen} groepenEerst groepLabel="Enkel prijsgroep (kleur per bestelling)" /></div>
         <div><label htmlFor="lp-voorb">Voorbereiding per plaat (min)</label><input id="lp-voorb" className="inp num" inputMode="decimal" placeholder="standaard" value={p0.voorbereiding_min} onChange={e => zetAlle({ voorbereiding_min: e.target.value })} /></div>
         <div><label htmlFor="lp-nab">Nabewerking per letter (min)</label><input id="lp-nab" className="inp num" inputMode="decimal" placeholder="standaard" value={p0.nabewerking_min} onChange={e => zetAlle({ nabewerking_min: e.target.value })} /></div>
       </div>

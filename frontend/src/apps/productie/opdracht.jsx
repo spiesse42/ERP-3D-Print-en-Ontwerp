@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import FilamentKeuze from '../../components/FilamentKeuze.jsx';
 import { api } from '../../lib/api.js';
 import { useData } from '../../schil/useData.js';
 import { useOmgeving, Dialoog } from '../../schil/Omgeving.jsx';
@@ -63,11 +64,7 @@ export function FilamentInvoer({ rijen, onWijzig, uit = false, id = 'fil' }) {
       <legend className="lbl" style={{ padding: 0 }}>Filament <span className="sub" style={{ fontWeight: 400 }}>(gram voor de hele opdracht, alle stuks samen)</span></legend>
       {rijen.map((m, k) => (
         <div className="materiaal" key={k}>
-          <select className="inp" id={k === 0 ? `${id}-0` : undefined} aria-label={`Filament ${k + 1}`} value={m.keuze} onChange={e => zet(k, { keuze: e.target.value })}>
-            <option value="">Filament kiezen…</option>
-            <optgroup label="Filament (merk · type · kleur)">{filamenten.map(f => <option key={`a${f.id}`} value={`a:${f.id}`}>{f.weergave}</option>)}</optgroup>
-            <optgroup label="Enkel prijsgroep (merk · type)">{(prijsgroepen || []).map(g => <option key={`p${g.id}`} value={`p:${g.id}`}>{g.merk} {g.materiaal}</option>)}</optgroup>
-          </select>
+          <FilamentKeuze id={k === 0 ? `${id}-0` : undefined} ariaLabel={`Filament ${k + 1}`} value={m.keuze} onChange={v => zet(k, { keuze: v })} filamenten={filamenten} prijsgroepen={prijsgroepen} />
           <span className="unit"><input className="inp num" inputMode="decimal" aria-label={`Gewicht filament ${k + 1}`} placeholder="gram" value={m.gram} onChange={e => zet(k, { gram: e.target.value })} /><span>g</span></span>
           {rijen.length > 1 && !uit && <button type="button" className="btn ghost" aria-label="Kleur weghalen" onClick={() => onWijzig(rijen.filter((_, j) => j !== k))}><Icoon naam="kruis" maat={12} /></button>}
         </div>

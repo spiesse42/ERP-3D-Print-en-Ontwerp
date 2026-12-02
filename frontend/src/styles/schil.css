@@ -724,3 +724,20 @@ label.keuze input { margin-top:3px; }
   .prijsopbouw-blad table { width:100%; page-break-inside:avoid; }
   .prijsopbouw-blad h4 { page-break-after:avoid; }
 }
+
+/* 02-12: filament kiezen met kleurbolletje (FilamentKeuze) */
+.filkeuze { display:flex; align-items:center; gap:8px; text-align:left; cursor:pointer; min-width:0; width:100%; }
+.filkeuze:disabled { cursor:default; opacity:.6; }
+.filkeuze-naam { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.filkeuze-naam.leeg { color:var(--muted); }
+.filkeuze-pijl { color:var(--muted); font-size:12px; }
+.kleurbol { flex:none; width:14px; height:14px; border-radius:50%; border:1px solid var(--line-strong); background:transparent; box-shadow:inset 0 0 0 1px rgba(255,255,255,.35); }
+.kleurbol.groep { background:conic-gradient(#e53935, #fdd835, #43a047, #1e88e5, #8e24aa, #e53935); }
+.filkeuze-lijst { z-index:1000; display:flex; flex-direction:column; background:var(--surface); border:1px solid var(--line-strong); border-radius:var(--radius); box-shadow:0 8px 24px rgba(0,0,0,.18); overflow:hidden; }
+.filkeuze-zoek { margin:6px; width:auto; }
+.filkeuze-opties { overflow-y:auto; padding-bottom:4px; }
+.filkeuze-kop { padding:6px 10px 2px; font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:.4px; }
+.filkeuze-optie { display:flex; align-items:center; gap:8px; padding:6px 10px; cursor:pointer; font-size:13.5px; }
+.filkeuze-optie.actief { background:var(--accent-dim); }
+.filkeuze-optie.gekozen { font-weight:700; }
+.filkeuze-optie.leeg { color:var(--muted); }
