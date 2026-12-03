@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../../lib/api.js';
 import { useData } from '../../schil/useData.js';
@@ -35,10 +35,16 @@ function Vinkje({ id, aan, onWijzig, children, disabled }) {
 }
 
 // Kleur kiezen, of meteen een nieuwe kleur (naam + kleurcode) toevoegen.
-function KleurKeuze({ id, waarde, kleuren, onKies, onNieuw }) {
-  const [nieuw, setNieuw] = useState(null);
+// 03-12: een naam die al bestaat (bv. "Koper") = die kleur kiezen i.p.v. een
+// fout; nog niet toegevoegd bij Opslaan → het formulier voegt hem zelf toe (wacht).
+export const zoekKleur = (kleuren, naam) => kleuren.find(k => k.naam.trim().toLowerCase() === String(naam || '').trim().toLowerCase()) || null;
+function KleurKeuze({ id, waarde, kleuren, onKies, onNieuw, wacht }) {
+  const [nieuw, zetNieuw] = useState(null);
+  const setNieuw = w => zetNieuw(n => { const v = typeof w === 'function' ? w(n) : w; if (wacht) wacht.current = v; return v; });
   const { melding } = useOmgeving();
+  const bestaat = nieuw ? zoekKleur(kleuren, nieuw.naam) : null;
   async function voegToe() {
+    if (bestaat) { onKies(String(bestaat.id)); setNieuw(null); return; }
     try { const k = await onNieuw(nieuw.naam.trim(), nieuw.hex); onKies(String(k.id)); setNieuw(null); }
     catch (e) { melding(e.message, 'fout'); }
   }
@@ -48,8 +54,9 @@ function KleurKeuze({ id, waarde, kleuren, onKies, onNieuw }) {
         <input id={id} className="inp" style={{ flex: '1 1 120px' }} autoFocus placeholder="Nieuwe kleur" value={nieuw.naam}
           onChange={e => setNieuw(n => ({ ...n, naam: e.target.value }))} onKeyDown={e => { if (e.key === 'Enter' && nieuw.naam.trim()) voegToe(); if (e.key === 'Escape') setNieuw(null); }} />
         <input type="color" aria-label="Kleurcode" value={nieuw.hex} onChange={e => setNieuw(n => ({ ...n, hex: e.target.value }))} className="kleurkiezer" />
-        <button type="button" className="btn primary" disabled={!nieuw.naam.trim()} onClick={voegToe}>Toevoegen</button>
+        <button type="button" className="btn primary" disabled={!nieuw.naam.trim()} onClick={voegToe}>{bestaat ? 'Kiezen' : 'Toevoegen'}</button>
         <button type="button" className="btn" onClick={() => setNieuw(null)}>Annuleren</button>
+        {bestaat && <span className="sub" style={{ flexBasis: '100%' }}>"{bestaat.naam}" bestaat al: die kleur wordt gekozen.</span>}
       </div>
     );
   }
@@ -174,17 +181,27 @@ export default function ArtikelFormulier() {
   }
 
   async function opslaan() {
-    if (t === 'filament' && (!form.filament_type_id || !form.kleur_id)) { melding('Kies een prijsgroep en een kleur.', 'fout'); return; }
+    // 03-12: nieuwe kleur getypt maar nog niet toegevoegd → nu toevoegen (of de bestaande kiezen)
+    let f = form;
+    const w = kleurWacht.current;
+    if (t === 'filament' && !f.kleur_id && w?.naam?.trim()) {
+      try {
+        const k = zoekKleur(kleuren || [], w.naam) || await nieuweKleur(w.naam.trim(), w.hex);
+        f = { ...f, kleur_id: String(k.id) };
+        setForm(x => ({ ...x, kleur_id: String(k.id) }));
+      } catch (e) { melding(e.message, 'fout'); return; }
+    }
+    if (t === 'filament' && (!f.filament_type_id || !f.kleur_id)) { melding(!f.filament_type_id ? 'Kies een prijsgroep.' : 'Kies een kleur (of typ een nieuwe kleur en klik "Toevoegen").', 'fout'); return; }
     if (t !== 'filament' && !form.naam.trim()) { melding('Naam is verplicht.', 'fout'); document.getElementById('a-naam')?.focus(); return; }
     setBezig(true);
     try {
       if (nieuw) {
-        const { id: nieuwId } = await api.post('/voorraad/artikelen', naarBody(form));
+        const { id: nieuwId } = await api.post('/voorraad/artikelen', naarBody(f));
         zetVuil(false);
         melding('Artikel aangemaakt.');
         navigeer(`/voorraad/artikelen/${nieuwId}`);
       } else {
-        await api.put(`/voorraad/artikelen/${id}`, naarBody(form));
+        await api.put(`/voorraad/artikelen/${id}`, naarBody(f));
         await herlaad(); setVersie(v => v + 1);
         melding('Opgeslagen.');
       }
@@ -234,6 +251,7 @@ export default function ArtikelFormulier() {
   }
 
   async function nieuweCategorie(naam) { const c = await api.post('/voorraad/categorieen', { naam }); await herlaadCat(); return c; }
+  const kleurWacht = useRef(null);   // 03-12: getypte, nog niet toegevoegde kleur
   async function nieuweKleur(naam, hex) { const k = await api.post('/filament/kleuren', { naam, hex }); await herlaadKleuren(); return k; }
   async function nieuweLeverancier(naam) { const l = await api.post('/leveranciers', { naam }); await herlaadLev(); return l; }
 
@@ -286,7 +304,7 @@ export default function ArtikelFormulier() {
                   </div>
                   <div>
                     <label htmlFor="a-kleur" className="lbl">Kleur</label>
-                    <KleurKeuze id="a-kleur" waarde={form.kleur_id} kleuren={kleuren || []} onKies={zet('kleur_id')} onNieuw={nieuweKleur} />
+                    <KleurKeuze id="a-kleur" waarde={form.kleur_id} kleuren={kleuren || []} onKies={zet('kleur_id')} onNieuw={nieuweKleur} wacht={kleurWacht} />
                   </div>
                 </div>
               ) : (
