@@ -33,6 +33,7 @@ const Printopdrachten = lazy(() => import('./apps/productie/Printopdrachten.jsx'
 const FinOverzicht = lazy(() => import('./apps/financien/Overzicht.jsx'));
 const FinOpvolging = lazy(() => import('./apps/financien/Opvolging.jsx'));
 const FinMarges = lazy(() => import('./apps/financien/Marges.jsx'));
+const FinFilament = lazy(() => import('./apps/financien/Filament.jsx'));
 const FinStatistieken = lazy(() => import('./apps/financien/Statistieken.jsx'));
 const AccountableImport = lazy(() => import('./apps/financien/AccountableImport.jsx'));
 const VerkopenLijst = lazy(() => import('./apps/verkoop/VerkopenLijst.jsx'));
@@ -83,6 +84,7 @@ export default function App() {
             <Route path="financien/overzicht" element={<FinOverzicht />} />
             <Route path="financien/opvolging" element={<FinOpvolging />} />
             <Route path="financien/marges" element={<FinMarges />} />
+            <Route path="financien/filament" element={<FinFilament />} />
             <Route path="financien/statistieken" element={<FinStatistieken />} />
             <Route path="financien/import" element={<AccountableImport />} />
             <Route path="*" element={<NietGevonden />} />
