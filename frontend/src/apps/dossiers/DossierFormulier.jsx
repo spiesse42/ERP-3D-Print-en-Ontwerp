@@ -13,7 +13,7 @@ import RegelEditor, { Totalen, TYPES, nieuweRegel, naarApi, vanApi, useBerekenin
 import { euro, datum } from '../../lib/formaat.js';
 import { klantNaam } from '../klanten/klant.js';
 import { FASE, SOORT, FaseBadge, VOOR_AFREKENING } from './dossier.jsx';
-import { AfrekenDialoog, BetaaldDialoog, GratisDialoog, Overnamefiche, BonnetjeDialoog, BonnetjeMailDialoog, AccountableNummer, isKassabon } from './AfrekenDialogen.jsx';
+import { AfrekenDialoog, BetaaldDialoog, GratisDialoog, Overnamefiche, BonnetjeDialoog, BonnetjeMailDialoog, AccountableNummer, isKassabon, VoorschotDialoog } from './AfrekenDialogen.jsx';
 import { BASE } from '../../lib/api.js';
 import { OffertesTab, WerkbonTab } from './DocumentTabs.jsx';
 import LeveringenTab from './LeveringenTab.jsx';
@@ -218,6 +218,7 @@ export default function DossierFormulier() {
     {acties.afrekening_ongedaan && <button type="button" className="btn ghost" onClick={() => actie('afrekening-ongedaan', 'Afrekening ongedaan gemaakt.', { vraag: { titel: 'Afrekening ongedaan maken', tekst: `De verwijzing naar ${String(d.afgerekend_nummer).toLowerCase().startsWith(`${d.afgerekend_soort} `) || isKassabon(d.afgerekend_nummer) ? d.afgerekend_nummer : `${d.afgerekend_soort} ${d.afgerekend_nummer}`} wordt gewist en het dossier kan weer gewijzigd worden. Pas dit ook aan in Accountable (bv. een creditnota).`, bevestigLabel: 'Ongedaan maken', annuleerLabel: 'Terug', gevaarlijk: true } })}>Afrekening ongedaan</button>}
     {d.digitaal && d.bezorgd_op && voorAfrekening && <button type="button" className="btn ghost" title={`Bezorgd op ${datum(d.bezorgd_op)}${d.bezorgd_hoe ? ` (${d.bezorgd_hoe})` : ''}`} onClick={() => open('bestand-mail')}>Bestand opnieuw mailen</button>}
     {acties.bezorgd_ongedaan && <button type="button" className="btn ghost" onClick={() => actie('bezorgd-ongedaan', '"Bestand bezorgd" ongedaan gemaakt.', { vraag: { titel: 'Bestand bezorgd ongedaan maken', tekst: 'Het dossier gaat terug: afrekenen kan pas weer als het bestand bezorgd is.', bevestigLabel: 'Ongedaan maken', annuleerLabel: 'Terug' } })}>Bezorgd ongedaan</button>}
+    {acties.voorschot && !(Number(d.voorschot_bedrag) > 0) && <button type="button" className="btn ghost" title="Een voorschot dat de klant al betaalde: komt op werkbon, factuur en bonnetje" onClick={() => open('voorschot')}>Voorschot…</button>}
     {acties.annuleren && <button type="button" className="btn ghost" title="Het hele dossier stopt: niets af te rekenen of te leveren" onClick={annuleren}>Dossier annuleren</button>}
     {acties.heropenen && <button type="button" className="btn" onClick={() => actie('heropenen', 'Dossier heropend.')}>Heropenen</button>}
     {acties.samenvoegen && <button type="button" className="btn ghost" title="Andere open dossiers van deze klant hierin samenvoegen (regels, printopdrachten, runs, leveringen, bijlagen)" onClick={() => open('samenvoegen')}>Samenvoegen…</button>}
@@ -280,6 +281,13 @@ export default function DossierFormulier() {
               {form.kop.soort === 'eigen'
                 ? <Veld label="Productiekost">{uitkomst?.productiekost ? <b className="num">{euro(Math.round(uitkomst.productiekost.kost * 100) / 100)}</b> : <span className="sub">—</span>}</Veld>
                 : <Veld label="Totaal">{uitkomst ? (uitkomst.volledig ? <b className="num">{euro(uitkomst.totaal)}</b> : <span className="badge b-warn">onvolledig</span>) : <span className="sub">—</span>}</Veld>}
+              {!nieuw && Number(d.voorschot_bedrag) > 0 && (
+                <Veld label="Voorschot">
+                  <span><span className="num">{euro(d.voorschot_bedrag)}</span> <span className="sub">· {datum(d.voorschot_op)}{d.voorschot_hoe ? ` · ${d.voorschot_hoe}` : ''}</span>
+                    {(t => (t != null ? <div>Nog te betalen: <b className="num">{euro(Math.max(0, Math.round((t - d.voorschot_bedrag) * 100) / 100))}</b></div> : null))(d.afgerekend_bedrag ?? (uitkomst?.volledig ? uitkomst.totaal : null))}
+                    {acties.voorschot && <button type="button" className="linkish" onClick={() => open('voorschot')}>aanpassen</button>}</span>
+                </Veld>
+              )}
               {!nieuw && d.afgerekend_op && (
                 <Veld label="Afgerekend">
                   <span><span className="mono">{String(d.afgerekend_nummer).toLowerCase().startsWith(`${d.afgerekend_soort} `) || isKassabon(d.afgerekend_nummer) ? d.afgerekend_nummer : `${d.afgerekend_soort} ${d.afgerekend_nummer}`}</span>{d.afrekening_pdf_op && d.afgerekend_soort === 'factuur' && !d.afrekening_gemaild_op && <span className="badge b-crit" style={{ marginLeft: 6 }}>nog niet bij Accountable</span>}
@@ -364,6 +372,8 @@ export default function DossierFormulier() {
           return true;
         } catch (e) { melding(e.message, 'fout'); return false; }
       }} />}
+      {dialoog === 'voorschot' && <VoorschotDialoog dossier={d} onSluit={() => setDialoog(null)}
+        onBevestig={async f => { if (await actie('voorschot', String(f.bedrag).trim() ? 'Voorschot bewaard.' : 'Voorschot weggehaald.', { body: f })) setDialoog(null); }} />}
       {dialoog === 'bezorgd' && <BezorgdDialoog onSluit={() => setDialoog(null)}
         onBevestig={async f => { if (await actie('bezorgd', 'Bestand staat als bezorgd: je kan nu afrekenen.', { body: f })) setDialoog(null); }} />}
       {dialoog === 'bestand-mail' && <BestandMailDialoog dossier={d} bedrijf={bedrijfNaam} onSluit={() => setDialoog(null)}

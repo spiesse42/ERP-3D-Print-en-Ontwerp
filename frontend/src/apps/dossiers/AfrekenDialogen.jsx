@@ -20,6 +20,34 @@ const blijftOngeleverd = (dossier, leveren) => ['geen', 'deels'].includes(dossie
 
 // Regels gewijzigd na een aanvaarde offerte (29-09): afgerekend wordt de
 // offerteprijs, dus wat erbij kwam zou niet aangerekend worden.
+// 05-12: voorschot — melding bij het afrekenen, en het venster om het in te geven
+export function VoorschotNoot({ dossier, totaal }) {
+  const v = Number(dossier.voorschot_bedrag);
+  if (!(v > 0)) return null;
+  const t = Number(totaal ?? dossier.werkbon?.bedrag ?? dossier.berekening?.totaal) || 0;
+  return <p className="note" style={{ marginTop: 0 }}>Voorschot van <b>{euro(v)}</b> ontvangen op {fmtDatum(dossier.voorschot_op)}{dossier.voorschot_hoe ? ` (${dossier.voorschot_hoe})` : ''}.
+    Het document toont het volledige bedrag, het voorschot en <b>nog te betalen {euro(Math.max(0, Math.round((t - v) * 100) / 100))}</b>.</p>;
+}
+export function VoorschotDialoog({ dossier, onSluit, onBevestig }) {
+  const [f, setF] = useState({ bedrag: dossier.voorschot_bedrag ? naarInvoer(dossier.voorschot_bedrag) : '', datum: dossier.voorschot_op || vandaag(), hoe: dossier.voorschot_hoe || '' });
+  const zet = k => e => setF(x => ({ ...x, [k]: e.target.value }));
+  return (
+    <Dialoog titel="Voorschot" onSluit={onSluit}
+      voet={<>
+        {dossier.voorschot_bedrag > 0 && <button type="button" className="btn ghost" style={{ marginRight: 'auto' }} onClick={() => onBevestig({ bedrag: '' })}>Voorschot weghalen</button>}
+        <button type="button" className="btn" onClick={onSluit}>Annuleren</button>
+        <button type="button" className="btn primary" disabled={!String(f.bedrag).trim()} onClick={() => onBevestig(f)}>Bewaren</button>
+      </>}>
+      <div className="fgrid">
+        <div><label htmlFor="vs-bedrag">Bedrag ontvangen</label><div className="unit"><input id="vs-bedrag" className="inp num" inputMode="decimal" autoFocus value={f.bedrag} onChange={zet('bedrag')} placeholder="bv. 50" /><span>€</span></div></div>
+        <div><label htmlFor="vs-datum">Ontvangen op</label><input id="vs-datum" type="date" className="inp" max={vandaag()} value={f.datum} onChange={zet('datum')} /></div>
+        <div style={{ gridColumn: '1/-1' }}><label htmlFor="vs-hoe">Hoe (optioneel)</label><input id="vs-hoe" className="inp" maxLength={100} placeholder="bv. overschrijving, Payconiq, cash" value={f.hoe} onChange={zet('hoe')} /></div>
+      </div>
+      <p className="sub" style={{ marginBottom: 0 }}>Bij het afrekenen komt het voorschot op de werkbon, de factuur of het bonnetje, met "nog te betalen". De QR-code op de factuur vraagt enkel het saldo.</p>
+    </Dialoog>
+  );
+}
+
 export function AfwijkingOfferte({ dossier }) {
   const o = dossier.wijkt_af_van_offerte && dossier.offertes?.find(x => x.aanvaard_op);
   if (!o) return null;
@@ -60,6 +88,7 @@ export function AfrekenDialoog({ dossier, onSluit, onBevestig }) {
       </>}>
       <p className="note" style={{ marginTop: 0 }}>Maak de {f.soort === 'factuur' ? 'factuur' : 'het bonnetje'} in Accountable (gebruik de overnamefiche) en vul hier het nummer in dat Accountable gaf. {dossier.werkbon ? ` De werkbon ${dossier.werkbon.weergave} wordt daarmee definitief.` : ' Er wordt meteen een werkbon gemaakt en definitief gezet.'}</p>
       <AfwijkingOfferte dossier={dossier} />
+      <VoorschotNoot dossier={dossier} />
       {blijftOngeleverd(dossier, f.voorraad_leveren) && (
         <div className="waarschuwing" style={{ margin: '0 0 12px' }}>Nog niet alles geleverd{dossier.lever_status === 'deels' ? ' (deels geleverd)' : ''}. Afrekenen kan, bv. als de klant al betaald heeft; lever daarna verder via het tabblad Leveringen.</div>
       )}
@@ -129,6 +158,7 @@ export function BonnetjeDialoog({ dossier, bedrijf, soort = 'bonnetje', onSluit,
       {fout && <div className="waarschuwing" style={{ margin: '0 0 12px', display: 'block' }} role="alert">{fout}</div>}
       {blokkeert && <div className="waarschuwing" style={{ margin: '0 0 12px', display: 'block' }} role="alert">{blokkeert}</div>}
       <AfwijkingOfferte dossier={dossier} />
+      <VoorschotNoot dossier={dossier} />
       {factuur && v?.ontbreekt?.length > 0 && <div className="waarschuwing" style={{ margin: '0 0 12px', display: 'block' }}>Nog niet ingevuld: {v.ontbreekt.join(', ')}. Dat hoort op een factuur (Instellingen → Bedrijf, of de fiche van de klant).</div>}
       {factuur && v?.peppol_verplicht && <div className="waarschuwing" style={{ margin: '0 0 12px', display: 'block' }}>Belgische btw-plichtige klant: deze factuur moet via <b>Peppol</b>. Het ERP mailt ze naar Accountable; verstuur ze daarna vanuit Accountable via Peppol (Inkomsten → de factuur → versturen via Peppol). Mail de PDF dan niet als factuur naar de klant.</div>}
       {!factuur && (
@@ -227,6 +257,7 @@ export function GratisDialoog({ dossier, onSluit, onBevestig }) {
       <p className="note" style={{ marginTop: 0 }}>De klant krijgt dit zonder te betalen (bv. goodwill of een test). Er komt <b>geen</b> factuur of bonnetje in Accountable en het telt <b>niet</b> als omzet.
         Je kost blijft zichtbaar in Financiën → Marges en in het overzicht. {dossier.werkbon ? `De werkbon ${dossier.werkbon.weergave} wordt definitief.` : 'Er wordt een werkbon gemaakt en definitief gezet.'}</p>
       <AfwijkingOfferte dossier={dossier} />
+      <VoorschotNoot dossier={dossier} />
       {waarde != null && <p style={{ margin: '0 0 10px' }}>Waarde volgens de werkbon: <b className="num">{euro(waarde)}</b></p>}
       <label className="lbl" htmlFor="gr-datum">Datum</label>
       <input id="gr-datum" type="date" className="inp" max={vandaag()} value={d} onChange={e => setD(e.target.value)} />

@@ -40,7 +40,9 @@ export async function factuurHtml({ inhoud, nummer, datum, vervaldatum, uitvoeri
   const b = inhoud.bedrijf || {};
   const nr = kaalFactuur(nummer);
   const betaling = { rekeninghouder: b.rekeninghouder || b.naam, iban: b.iban, bic: b.bic, mededeling: nr };
-  const epc = epcTekst({ naam: b.rekeninghouder || b.naam, iban: b.iban, bic: b.bic, bedrag: inhoud.totaal, mededeling: nr });
+  // 05-12: voorschot al ontvangen → de QR vraagt enkel nog het saldo
+  const saldo = Math.round((Number(inhoud.totaal) - (Number(inhoud.voorschot?.bedrag) || 0)) * 100) / 100;
+  const epc = epcTekst({ naam: b.rekeninghouder || b.naam, iban: b.iban, bic: b.bic, bedrag: saldo, mededeling: nr });
   const qr = epc && !concept ? await QRCode.toString(epc, { type: 'svg', margin: 0, errorCorrectionLevel: 'M' }) : null;
   return documentHtml({ soort: 'FACTUUR', nummer: nr, datum, concept, inhoud,
     info: [['Factuurdatum', dmjDatum(datum)], ['Datum uitvoering', dmjDatum(uitvoering || datum)], ['Vervaldatum', dmjDatum(vervaldatum)]],
