@@ -276,6 +276,14 @@ export function leesDossier(db, dossierId) {
   const lever = digitaal ? digitaleLever(d, true) : leverStatus(lever_lijst);
   const leveringen = leveringenVan(db, dossierId);
   const productie = productieOverzicht(db, dossierId, regels);
+  // 05-12: per printregel wat al goed geprint (bevestigd) is → "klaar" en wat
+  // daarvan nog niet geleverd is (voorstel bij een tussentijdse levering)
+  for (const x of lever_lijst) {
+    const p = x.type === 'printen' ? productie.regels.find(y => y.regel_id === x.regel_id) : null;
+    if (!p || !p.opdrachten.length) continue;   // geen printopdrachten: niets te zeggen
+    x.klaar = p.goed;
+    x.klaar_te_leveren = Math.round(Math.max(0, Math.min(x.rest, p.goed - x.geleverd)) * 1000) / 1000;
+  }
   const prod = productie.status;
   const opts = { aantalRegels: regels.length, offerte, werkbon, verstuurdeOffertes: offertes.filter(o => o.verstuurd_op).length, lever, leveringen: leveringen.length,
     prod, printopdrachten: productie.aantal_opdrachten, digitaal };

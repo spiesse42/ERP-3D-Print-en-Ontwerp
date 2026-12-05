@@ -31,6 +31,9 @@ export function documentHtml({ soort, nummer, datum, info = [], inhoud, opmerkin
   // 21-11: prijs per aantal, één tabel per printregel
   const tabellen = (staffels || (staffel ? [staffel] : [])).filter(x => x?.rijen?.length);
   const { bedrijf = {}, klant, dossier, regels, totaal, vast } = inhoud;
+  // 05-12: voorschot enkel op werkbon, factuur en bonnetje
+  const voorschot = ['WERKBON', 'FACTUUR', 'BONNETJE'].includes(soort) && Number(inhoud.voorschot?.bedrag) > 0 ? inhoud.voorschot : null;
+  const saldo = voorschot ? Math.round((Number(totaal) - Number(voorschot.bedrag)) * 100) / 100 : null;
   const k = klant;
   const buitenland = k?.land && k.land !== 'BE' ? (LANDEN[k.land] || k.land) : null;
   const contact = k && [k.type === 'zakelijk' && k.bedrijfsnaam && (k.voornaam || k.naam) ? `t.a.v. ${[k.voornaam, k.naam].filter(Boolean).join(' ')}` : null,
@@ -76,6 +79,8 @@ export function documentHtml({ soort, nummer, datum, info = [], inhoud, opmerkin
   .opmerking.neutraal{border-left-color:#16345a;background:#f5f7fa;color:#333}
   .opmerking.neutraal h3{margin:0 0 6px;font-size:.68rem;text-transform:uppercase;letter-spacing:1.5px;color:#16345a}
   .slot{break-inside:avoid;page-break-inside:avoid}
+  .voorschot{display:flex;justify-content:space-between;padding:8px 22px;font-size:.95rem;border-bottom:1px solid #eee}
+  .voorschot.saldo{font-weight:700;font-size:1.05rem;color:#16345a;border-bottom:2px solid #16345a}
   .staffel-kop{margin-top:18px;break-after:avoid;page-break-after:avoid}
   .staffel-kop h3{margin:0;font-size:.68rem;text-transform:uppercase;letter-spacing:1.5px;color:#16345a}
   .staffel{margin-top:8px;break-inside:avoid;page-break-inside:avoid}
@@ -128,9 +133,11 @@ ${dossier?.titel ? `<div class="object"><strong>${esc(dossier.titel)}</strong>${
   <tbody>${rijen}</tbody>
 </table>
 <div class="totaal">
-  <div class="totaal-label">${factuur ? 'TE BETALEN' : 'TOTAAL'}${vast > 0 ? `<div class="sub" style="color:#b8c4d6">waarvan ${euro(vast)} vaste kosten (bv. verzending)</div>` : ''}</div>
+  <div class="totaal-label">${factuur && !voorschot ? 'TE BETALEN' : 'TOTAAL'}${vast > 0 ? `<div class="sub" style="color:#b8c4d6">waarvan ${euro(vast)} vaste kosten (bv. verzending)</div>` : ''}</div>
   <div class="totaal-bedrag">${euro(totaal)}</div>
 </div>
+${voorschot ? `<div class="voorschot"><span>Voorschot ontvangen${voorschot.datum ? ` op ${esc(dmj(voorschot.datum))}` : ''}</span><span class="num">− ${euro(voorschot.bedrag)}</span></div>
+<div class="voorschot saldo"><span>${soort === 'BONNETJE' ? 'Saldo (nu betaald)' : 'Nog te betalen'}</span><span class="num">${euro(Math.max(0, saldo))}</span></div>` : ''}
 ${btwKolom && !factuur ? `<div class="btw-regel">Btw-tarief: 0 % · ${esc(VRIJSTELLING)}</div>` : ''}
 ${factuur ? `<div class="btw-regel">${esc(factuur.tekst || VRIJSTELLING_FACTUUR)}</div>
 <div class="betaling">

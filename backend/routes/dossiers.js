@@ -217,6 +217,7 @@ const NIET_TOEGELATEN = {
     : d.fase === 'gratis' ? VAST.gratis
     : d.leveringen?.length ? 'Er is al geleverd voor dit dossier. Maak eerst de leveringen ongedaan.' : 'Een afgerekend dossier kan niet geannuleerd worden. Maak de afrekening eerst ongedaan.'),
   heropenen: () => 'Dit dossier is niet geannuleerd.',
+  voorschot: d => (d.soort !== 'klant' ? 'Enkel een klantopdracht krijgt een voorschot.' : 'Dit dossier is al afgerekend, gratis geleverd of geannuleerd: het voorschot ligt vast.'),
 };
 
 // Afrekenen maakt de werkbon definitief (momentopname): met aanvaarde offerte
@@ -323,6 +324,24 @@ r.post('/:id/bestand-mailen', async (req, res) => {
     res.json(leesDossier(db, id));
   } catch (e) { res.status(e.status || (e instanceof DomeinFout || e instanceof MailFout ? 400 : 500)).json({ error: e.message }); }
 });
+// 05-12: voorschot (bedrag 0 of leeg = geen voorschot meer)
+r.post('/:id/voorschot', actie('voorschot', (db, d, body) => {
+  const t = String(body.bedrag ?? '').trim().replace(',', '.');
+  const bedrag = t === '' ? 0 : Number(t);
+  if (!Number.isFinite(bedrag) || bedrag < 0) throw new DomeinFout('Vul een geldig bedrag in (bv. 50 of 50,00).');
+  if (bedrag === 0) {
+    db.prepare('UPDATE dossiers SET voorschot_bedrag = NULL, voorschot_op = NULL, voorschot_hoe = NULL WHERE id = ?').run(d.id);
+    logGebeurtenis(db, 'dossier', d.id, 'status', 'Voorschot weggehaald');
+    return;
+  }
+  const datum = body.datum || vandaag();
+  if (!datumOk(datum)) throw new DomeinFout('Vul een geldige datum in');
+  if (datum > vandaag()) throw new DomeinFout('De datum van het voorschot kan niet in de toekomst liggen.');
+  const hoe = String(body.hoe ?? '').trim().slice(0, 100) || null;
+  const b = Math.round(bedrag * 100) / 100;
+  db.prepare('UPDATE dossiers SET voorschot_bedrag = ?, voorschot_op = ?, voorschot_hoe = ? WHERE id = ?').run(b, datum, hoe, d.id);
+  logGebeurtenis(db, 'dossier', d.id, 'status', `Voorschot ${euro(b)} ontvangen op ${dmj(datum)}${hoe ? ` (${hoe})` : ''}`);
+}));
 r.post('/:id/heropenen', actie('heropenen', (db, d) => {
   db.prepare('UPDATE dossiers SET geannuleerd_op = NULL WHERE id = ?').run(d.id);
   logGebeurtenis(db, 'dossier', d.id, 'status', 'Heropend');

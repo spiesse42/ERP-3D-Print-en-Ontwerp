@@ -13,7 +13,9 @@ const openPdf = pad => window.open(new URL(`${BASE}${pad}`, document.baseURI).hr
 function LeverDialoog({ d, onSluit, onKlaar }) {
   const { melding } = useOmgeving();
   const open = d.leverbaar.filter(x => x.rest > 0);
-  const [f, setF] = useState({ datum: vandaag(), opmerking: '', aantallen: Object.fromEntries(open.map(x => [x.regel_id, naarInvoer(x.rest)])) });
+  // 05-12: voorstel = wat al goed geprint (bevestigd) is en nog niet geleverd; zonder printopdrachten: alles
+  const voorstel = x => (x.klaar_te_leveren != null ? x.klaar_te_leveren : x.rest);
+  const [f, setF] = useState({ datum: vandaag(), opmerking: '', aantallen: Object.fromEntries(open.map(x => [x.regel_id, voorstel(x) > 0 ? naarInvoer(voorstel(x)) : ''])) });
   const [bezig, setBezig] = useState(false);
   const zetAantal = (id, w) => setF(x => ({ ...x, aantallen: { ...x.aantallen, [id]: w } }));
   const tekort = open.filter(x => x.boekt_voorraad && (uitInvoer(f.aantallen[x.regel_id]) || 0) > (x.voorraad ?? 0));
@@ -32,12 +34,13 @@ function LeverDialoog({ d, onSluit, onKlaar }) {
       </div>
       <div className="tabelvak" style={{ marginTop: 12 }}>
         <table className="mini leveren">
-          <thead><tr><th>Wat</th><th className="r">Nog te leveren</th><th className="r">Nu leveren</th></tr></thead>
+          <thead><tr><th>Wat</th><th className="r">Nog te leveren</th><th className="r" title="Goed geprint (bevestigd) en nog niet geleverd">Klaar</th><th className="r">Nu leveren</th></tr></thead>
           <tbody>
             {open.map(x => (
               <tr key={x.regel_id}>
                 <td>{x.omschrijving}{x.boekt_voorraad && <div className="sub">voorraad: {fmtAantal(x.voorraad)}</div>}</td>
                 <td className="r num">{fmtAantal(x.rest)}</td>
+                <td className="r num">{x.klaar_te_leveren != null ? (x.klaar_te_leveren > 0 ? <b>{fmtAantal(x.klaar_te_leveren)}</b> : <span className="sub">0</span>) : <span className="sub">—</span>}</td>
                 <td className="r"><input className="inp num" inputMode="decimal" aria-label={`Nu leveren ${x.omschrijving}`} value={f.aantallen[x.regel_id]} onChange={e => zetAantal(x.regel_id, e.target.value)} /></td>
               </tr>
             ))}
@@ -47,7 +50,7 @@ function LeverDialoog({ d, onSluit, onKlaar }) {
       {tekort.length > 0 && <p className="regelfout">Onvoldoende voorraad voor {tekort.map(x => x.omschrijving).join(', ')}. Boek eerst de voorraad in (Voorraad → artikel) of lever minder.</p>}
       <label className="lbl" htmlFor="lv-opm" style={{ marginTop: 12 }}>Opmerking op de pakbon</label>
       <textarea id="lv-opm" className="inp" rows={2} value={f.opmerking} onChange={e => setF(x => ({ ...x, opmerking: e.target.value }))} placeholder="bv. Rest volgt volgende week" />
-      <p className="note" style={{ marginBottom: 0 }}>Laat een aantal leeg of op 0 om die regel nu niet te leveren. Artikelen met voorraad worden bij het leveren uitgeboekt.</p>
+      <p className="note" style={{ marginBottom: 0 }}>Voorstel: wat al goed geprint (bevestigd) is en nog niet geleverd. Pas het aantal gerust aan; leeg of 0 = die regel nu niet leveren. Artikelen met voorraad worden bij het leveren uitgeboekt.</p>
     </Dialoog>
   );
 }
@@ -66,12 +69,13 @@ export default function LeveringenTab({ d, vuil, herlaad, bedrijf }) {
     <>
       <div className="tabelvak">
         <table className="mini">
-          <thead><tr><th>Wat</th><th className="r">Besteld</th><th className="r">Geleverd</th><th className="r">Nog te leveren</th></tr></thead>
+          <thead><tr><th>Wat</th><th className="r">Besteld</th><th className="r" title="Goed geprint (bevestigde printopdrachten)">Klaar</th><th className="r">Geleverd</th><th className="r">Nog te leveren</th></tr></thead>
           <tbody>
             {d.leverbaar.map(x => (
               <tr key={x.regel_id}>
                 <td>{x.omschrijving}</td>
                 <td className="r num">{fmtAantal(x.besteld)}</td>
+                <td className="r num">{x.klaar != null ? fmtAantal(x.klaar) : <span className="sub">—</span>}</td>
                 <td className="r num">{fmtAantal(x.geleverd)}</td>
                 <td className="r num">{x.rest > 0 ? <b>{fmtAantal(x.rest)}</b> : <span className="badge b-pos">klaar</span>}</td>
               </tr>
