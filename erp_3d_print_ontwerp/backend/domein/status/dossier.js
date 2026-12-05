@@ -81,6 +81,8 @@ export function actiesVan(d, { aantalRegels = 0, offerte = null, werkbon = null,
     gratis: klant && open && aantalRegels > 0 && !wachtOpBestand,
     // 18-11: digitaal bestand bezorgen (mailen of met de hand aanduiden)
     bezorgen: klant && open && digitaal && !d.bezorgd_op,
+    // 05-12: voorschot ingeven/aanpassen zolang er niet afgerekend is
+    voorschot: klant && open,
     bezorgd_ongedaan: klant && open && digitaal && !!d.bezorgd_op,
     gratis_ongedaan: fase === 'gratis',
     betaald: fase === 'afgerekend',

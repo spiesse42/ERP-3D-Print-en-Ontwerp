@@ -93,6 +93,8 @@ export function documentInhoud(db, dossier, berekening) {
     bedrijf: getBedrijfsgegevens(db),
     klant: dossier.klant_gegevens || null,
     dossier: { nummer: dossier.nummer, titel: dossier.titel },
+    // 05-12: voorschot (komt op werkbon, factuur en bonnetje)
+    ...(Number(dossier.voorschot_bedrag) > 0 ? { voorschot: { bedrag: Number(dossier.voorschot_bedrag), datum: dossier.voorschot_op } } : {}),
     regels,
     totaal: berekening.totaal, btw_grondslag: berekening.btw_grondslag, vast: berekening.vast,
   };
