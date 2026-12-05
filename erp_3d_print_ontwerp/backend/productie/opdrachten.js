@@ -14,7 +14,7 @@
 import { DomeinFout, getTarieven } from '../domein/hulp.js';
 import { logGebeurtenis } from '../domein/historiek.js';
 import { boekIn } from '../domein/voorraad.js';
-import { productiekost, schatOpdracht, runKost, telOpbouw, aandeelInPlaat } from './kost.js';
+import { productiekost, schatOpdracht, runKost, telOpbouw, aandeelInPlaat, vergelijkOpdracht } from './kost.js';
 
 export const OPDRACHT_STATUS = {
   gepland: 'Gepland', bezig: 'Bezig', te_bevestigen: 'Te bevestigen', voltooid: 'Voltooid', mislukt: 'Mislukt', geannuleerd: 'Geannuleerd',
@@ -69,6 +69,8 @@ function metRuns(db, lijst) {
     const uit = { ...o, status: statusVan(o, runs), runs: runs.map(r => ({ id: r.id, uitkomst: r.uitkomst, gestart_op: r.gestart_op, geeindigd_op: r.geeindigd_op, kwh: r.kwh, printer_id: r.printer_id, gewicht_g: r.gewicht_g ?? null, kost: runKost(db, r, t) })),
       materialen: o.dossier_regel_id ? mat.all(o.dossier_regel_id) : matLos.all(o.id) };
     uit.kost_schatting = schatOpdracht(db, uit);   // 08-10: geschatte productiekost
+    // 05-12: gepland (gcode/regel) ↔ gemeten (geslaagde runs)
+    uit.vergelijking = uit.dossier_regel_id || uit.materialen.length ? vergelijkOpdracht(db, uit, uit.kost_schatting) : null;
     if (o.plaat_groep) {
       const leden = ledenVan.all(o.plaat_groep);
       if (leden.length > 1) uit.plaat = { groep: o.plaat_groep, trekker: o.plaat_groep === o.id, aandeel: Math.round(aandeelInPlaat(db, o) * 1000) / 1000,

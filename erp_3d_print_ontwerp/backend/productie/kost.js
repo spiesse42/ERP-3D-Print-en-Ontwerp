@@ -220,3 +220,39 @@ export function telOpbouw(lijst) {
   som.filamenten = som.filamenten.map(f => ({ naam: f.naam, gram: r(f.gram, 1), kost: r(f.kost) })).sort((a, b) => b.gram - a.gram);
   return som;
 }
+
+// ── GEPLAND ↔ GEMETEN (05-12) ────────────────────────────────────────────
+// Per printopdracht: de schatting vooraf (printtijd en gram uit de gcode /
+// printregel, kWh = watt van de printer × tijd) naast wat de geslaagde runs
+// echt deden (duur, gemeten kWh, door de printer gemeld gewicht). Mislukte
+// pogingen apart. Een gedeelde plaat telt naar rato. Null zolang er geen
+// geslaagde run is.
+const pctVerschil = (g, s) => (g == null || s == null || !(s > 0) ? null : Math.round((g - s) / s * 1000) / 10);
+export function vergelijkOpdracht(db, o, schatting = schatOpdracht(db, o)) {
+  const t = getTarieven(db);
+  const runs = db.prepare(`SELECT r.*, p.machine_per_uur, p.slijtage_per_print FROM printruns r JOIN printers p ON p.id = r.printer_id
+    WHERE r.printopdracht_id = ? AND r.uitkomst <> 'bezig' AND r.gestart_op IS NOT NULL`).all(runSleutel(db, o));
+  const goed = runs.filter(r => r.uitkomst === 'klaar');
+  if (!goed.length) return null;
+  const aandeel = aandeelInPlaat(db, o);
+  const som = (lijst, f) => lijst.reduce((x, r) => x + f(r), 0) * aandeel;
+  const uren = som(goed, duurU);
+  const kwh = goed.every(r => r.kwh != null) ? som(goed, r => r.kwh) : null;
+  const gram = goed.every(r => r.gewicht_g > 0) ? som(goed, r => r.gewicht_g) : null;
+  // kost van de geslaagde runs: filament (gemeten gram, anders geschat) aan dezelfde prijs per gram als de schatting
+  const perGram = schatting.gram > 0 ? schatting.filament / schatting.gram : 0;
+  const filament = (gram ?? schatting.gram) * perGram;
+  const energie = kwh != null && t.kwh_prijs != null ? kwh * t.kwh_prijs : null;
+  const machine = som(goed, r => duurU(r) * (r.machine_per_uur ?? 0));
+  const bmcu = som(goed, r => r.slijtage_per_print ?? t.bmcu_per_job ?? 0);
+  const kost = energie == null ? null : filament + energie + machine + bmcu;
+  const mis = runs.filter(r => r.uitkomst !== 'klaar');
+  const gemeten = { uren: rond(uren), kwh: kwh == null ? null : rond(kwh, 3), gram: gram == null ? null : rond(gram, 1), kost: kost == null ? null : rond(kost, 2), runs: goed.length };
+  const geschat = { uren: rond(schatting.uren), kwh: rond(schatting.kwh, 3), gram: rond(schatting.gram, 1), kost: rond(schatting.kost, 2) };
+  return {
+    geschat, gemeten,
+    verschil_pct: { uren: pctVerschil(gemeten.uren, geschat.uren), kwh: pctVerschil(gemeten.kwh, geschat.kwh), gram: pctVerschil(gemeten.gram, geschat.gram), kost: pctVerschil(gemeten.kost, geschat.kost) },
+    mislukt: mis.length ? { runs: mis.length, uren: rond(som(mis, duurU)), kwh: mis.every(r => r.kwh != null) ? rond(som(mis, r => r.kwh), 3) : null,
+      kost: rond(mis.reduce((x, r) => x + (runKost(db, r, t)?.kost || 0), 0) * aandeel, 2) } : null,
+  };
+}
