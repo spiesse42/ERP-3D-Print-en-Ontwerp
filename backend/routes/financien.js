@@ -11,6 +11,7 @@ import { VELDEN, leesBestand, stelKolommenVoor, interpreteer, vergelijk, pasToe 
 import { DomeinFout } from '../domein/hulp.js';
 import { jaarOverzicht, opvolging, marges } from '../domein/financien.js';
 import { winstPerFilament } from '../domein/winstfilament.js';
+import { printerVergelijking } from '../domein/printervergelijking.js';
 import { statistieken } from '../domein/statistieken.js';
 import { leesDossiers } from '../domein/dossiers.js';
 import { herberekenOnvolledige } from '../productie/opdrachten.js';
@@ -36,6 +37,8 @@ r.get('/opvolging', metFouten((req, res) => { const db = getDb(); res.json(opvol
 r.get('/marges', metFouten((req, res) => res.json(marges(getDb(), jaarVan(req)))));
 // 05-12: winst per filament
 r.get('/filament', metFouten((req, res) => res.json(winstPerFilament(getDb(), jaarVan(req)))));
+// 05-12: gepland ↔ gemeten per printer
+r.get('/printers', metFouten((req, res) => res.json(printerVergelijking(getDb(), jaarVan(req)))));
 r.get('/statistieken', metFouten((req, res) => res.json(statistieken(getDb(), jaarVan(req)))));
 
 // CSV (puntkomma, komma als decimaalteken → opent meteen goed in Excel NL/BE)

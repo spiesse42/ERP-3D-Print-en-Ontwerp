@@ -17,7 +17,7 @@ export const APPS = [
   { id: 'klanten',      naam: 'Klanten',      icoon: 'mensen',   kleur: '#7a4f86', klaar: true,
     menu: [['', 'Klanten']] },
   { id: 'financien',    naam: 'Financiën',    icoon: 'euro',     kleur: '#2f7a6a', klaar: true,
-    menu: [['overzicht', 'Overzicht'], ['opvolging', 'Opvolging'], ['marges', 'Marges'], ['filament', 'Filament'], ['statistieken', 'Statistieken'], ['import', 'Accountable-import']] },
+    menu: [['overzicht', 'Overzicht'], ['opvolging', 'Opvolging'], ['marges', 'Marges'], ['filament', 'Filament'], ['printers', 'Printers'], ['statistieken', 'Statistieken'], ['import', 'Accountable-import']] },
   { id: 'instellingen', naam: 'Instellingen', icoon: 'tandwiel', kleur: '#5c5347', klaar: true,
     menu: [['', 'Instellingen']] },
 ];

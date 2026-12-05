@@ -175,7 +175,7 @@ export function OpdrachtDialoog({ opdracht = null, vast = null, onSluit: sluit, 
       {o?.kost_schatting && o.status !== 'voltooid' && o.status !== 'geannuleerd' && (
         <p className="sub">Geschatte productiekost: <b>{euro(o.kost_schatting.kost)}</b>{o.aantal > 1 ? <> ({euro(o.kost_schatting.per_stuk)} per stuk)</> : null} · filament {euro(o.kost_schatting.filament)}, stroom {euro(o.kost_schatting.energie)}, machine {euro(o.kost_schatting.machine)}, BMCU {euro(o.kost_schatting.bmcu)}{o.kost_schatting.arbeid ? <> + arbeid {euro(o.kost_schatting.arbeid)}</> : null}{o.kost_schatting.onvolledig ? ` · ontbreekt: ${o.kost_schatting.ontbreekt.join(', ')}` : ''}</p>
       )}
-      {o?.productiekost_stuk != null && o.kost_schatting?.per_stuk != null && (
+      {o?.vergelijking ? <Vergelijking v={o.vergelijking} /> : o?.productiekost_stuk != null && o.kost_schatting?.per_stuk != null && (
         <p className="sub">Geschat vooraf: {euro(o.kost_schatting.per_stuk)} per stuk.</p>
       )}
       {o?.productiekost_stuk != null && (
@@ -269,6 +269,33 @@ export function BevestigDialoog({ o, mat: matVan = null, onSluit, onKlaar }) {
 // ── Samen op één plaat (23-10) ───────────────────────────────────────────
 // Badge bij een opdracht die met andere op één plaat ligt.
 // 01-12: ook "filament klant" (filament aangeleverd door de klant: die rol laden, niet uit eigen voorraad)
+// 05-12: gepland (gcode / printregel) ↔ gemeten (geslaagde runs)
+const uurTekst = u => (u == null ? '—' : `${Math.floor(u)} u ${String(Math.round((u - Math.floor(u)) * 60)).padStart(2, '0')}`);
+function Verschil({ p }) {
+  if (p == null) return <span className="sub">—</span>;
+  const groot = Math.abs(p) >= 10;
+  return <span className={`num${p > 0 && groot ? ' neg' : ''}`} style={!groot ? { color: 'var(--muted)' } : undefined}>{p > 0 ? '+' : ''}{aantal(p)} %</span>;
+}
+export function Vergelijking({ v }) {
+  const rij = (label, g, m, p, fmt) => <tr><td>{label}</td><td className="r num">{fmt(g)}</td><td className="r num">{m == null ? <span className="sub">niet gemeten</span> : fmt(m)}</td><td className="r"><Verschil p={p} /></td></tr>;
+  return (
+    <div className="vergelijking" style={{ marginTop: 10 }}>
+      <div className="lbl">Gepland ↔ gemeten</div>
+      <table className="mini">
+        <thead><tr><th></th><th className="r">Gepland (gcode)</th><th className="r">Gemeten</th><th className="r">Verschil</th></tr></thead>
+        <tbody>
+          {rij('Printtijd', v.geschat.uren, v.gemeten.uren, v.verschil_pct.uren, uurTekst)}
+          {rij('Stroom', v.geschat.kwh, v.gemeten.kwh, v.verschil_pct.kwh, x => `${aantal(x)} kWh`)}
+          {rij('Filament', v.geschat.gram, v.gemeten.gram, v.verschil_pct.gram, x => `${aantal(x)} g`)}
+          {rij('Kost (filament, stroom, machine, slijtage)', v.geschat.kost, v.gemeten.kost, v.verschil_pct.kost, euro)}
+        </tbody>
+      </table>
+      <p className="sub" style={{ margin: '4px 0 0' }}>Gemeten = de geslaagde run{v.gemeten.runs > 1 ? 's' : ''}. Stroom gepland = ingesteld verbruik van de printer × printtijd.
+        {v.mislukt ? ` Daarnaast ${v.mislukt.runs} mislukte poging${v.mislukt.runs > 1 ? 'en' : ''}: ${uurTekst(v.mislukt.uren)}${v.mislukt.kwh != null ? `, ${aantal(v.mislukt.kwh)} kWh` : ''}, ${euro(v.mislukt.kost)} (zit in de productiekost).` : ''}</p>
+    </div>
+  );
+}
+
 export function PlaatBadge({ o }) {
   const klant = o.filament_klant ? <span className="badge b-warn" style={{ marginLeft: 6 }} title="Filament aangeleverd door de klant: laad de rol van de klant (niet uit je eigen voorraad)">filament klant</span> : null;
   if (!o.plaat) return klant;
