@@ -98,6 +98,7 @@ export function OpdrachtDialoog({ opdracht = null, vast = null, onSluit: sluit, 
   }));
   const [bezig, setBezig] = useState(false);
   const [bevestigen, setBevestigen] = useState(false);
+  const [zonderRun, setZonderRun] = useState(false);
   // losse opdracht (geen dossierregel): eigen filament (26-09)
   const los = o ? !o.dossier_regel_id : !vast;
   // nog geen filament: het gewicht dat de printer meldde als voorstel
@@ -136,6 +137,7 @@ export function OpdrachtDialoog({ opdracht = null, vast = null, onSluit: sluit, 
   }
   const actie = (pad, tekst, vraag) => async () => { if (vraag && !await bevestig(vraag)) return; await doe(() => (pad === 'delete' ? api.delete(`/productie/opdrachten/${o.id}`) : api.post(`/productie/opdrachten/${o.id}/${pad}`)), tekst); };
   if (bevestigen) return <BevestigDialoog o={o} mat={los && matGewijzigd ? mat : null} onSluit={() => setBevestigen(false)} onKlaar={onKlaar} />;
+  if (zonderRun) return <ZonderRunDialoog o={o} onSluit={() => setZonderRun(false)} onKlaar={onKlaar} />;
   if (runOpen) return <RunVenster runId={runOpen} onSluit={() => setRunOpen(null)} onKlaar={naRun} />;
   const titel = o ? `Printopdracht · ${o.naam}` : vast ? `Printopdracht voor ${vast.label || vast.naam}` : 'Nieuwe printopdracht';
   return (
@@ -146,6 +148,7 @@ export function OpdrachtDialoog({ opdracht = null, vast = null, onSluit: sluit, 
         {o && afgesloten && <button type="button" className="btn" disabled={bezig} onClick={actie('heropen', 'Printopdracht heropend.')}>Heropenen</button>}
         <span style={{ flex: 1 }} />
         <button type="button" className="btn" onClick={onSluit}>Sluiten</button>
+        {o && !afgesloten && o.status !== 'bezig' && !o.runs.some(r => r.uitkomst === 'klaar') && <button type="button" className="btn" disabled={bezig} onClick={() => setZonderRun(true)} title="Geprint, maar de printer registreerde geen (aparte) run">Afsluiten als geslaagd…</button>}
         {o && ['te_bevestigen', 'mislukt'].includes(o.status) && o.runs.some(r => r.uitkomst === 'klaar') && <button type="button" className="btn primary" onClick={() => setBevestigen(true)}>Bevestigen</button>}
         {!afgesloten && <button type="button" className={`btn ${o ? '' : 'primary'}`} disabled={bezig || !f.printer_id || !f.naam.trim()} onClick={opslaan}>{o ? 'Bewaren' : 'Plannen'}</button>}
       </>}>
@@ -222,6 +225,28 @@ export function OpdrachtDialoog({ opdracht = null, vast = null, onSluit: sluit, 
 
 // ── Bevestigen: hoeveel stuks zijn goed? ─────────────────────────────────
 // mat: filament dat in het opdrachtvenster al gewijzigd maar nog niet bewaard is.
+// 08-12: afsluiten als geslaagd zonder geslaagde run (de print werd bij een
+// andere run geregistreerd). Productiekost wordt een schatting zonder meting.
+export function ZonderRunDialoog({ o, onSluit, onKlaar }) {
+  const { melding } = useOmgeving();
+  const [n, setN] = useState(naarInvoer(o.aantal));
+  const [bezig, setBezig] = useState(false);
+  async function ok() {
+    setBezig(true);
+    try { await api.post(`/productie/opdrachten/${o.id}/voltooi-zonder-run`, { aantal_goed: n }); melding('Printopdracht afgesloten als geslaagd.'); await onKlaar(); }
+    catch (e) { melding(e.message, 'fout'); setBezig(false); }
+  }
+  return (
+    <Dialoog titel={`Afsluiten als geslaagd · ${o.naam}`} onSluit={onSluit}
+      voet={<><button type="button" className="btn" onClick={onSluit}>Terug</button><button type="button" className="btn primary" disabled={bezig} onClick={ok}>Afsluiten</button></>}>
+      <p style={{ marginTop: 0 }}>Voor een print die wel gebeurd is, maar die de printer niet apart registreerde (bv. samen met de vorige print als één run).</p>
+      <label className="lbl" htmlFor="zr-n">Aantal goede stuks</label>
+      <input id="zr-n" className="inp num" inputMode="decimal" value={n} onChange={e => setN(e.target.value)} style={{ maxWidth: 140 }} />
+      <p className="note">Zonder gemeten run is de productiekost een schatting en wordt ze als onvolledig gemarkeerd. Liever exact? Splits de samengevoegde run (open die run → Splitsen…) en koppel deel 2 aan deze opdracht.</p>
+    </Dialoog>
+  );
+}
+
 export function BevestigDialoog({ o, mat: matVan = null, onSluit, onKlaar }) {
   const { melding } = useOmgeving();
   const [n, setN] = useState(naarInvoer(o.aantal));

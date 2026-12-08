@@ -212,6 +212,25 @@ export function bevestig(db, o, aantalGoed) {
   if (o.dossier_id) logGebeurtenis(db, 'dossier', o.dossier_id, 'status', `Printopdracht "${o.naam}" voltooid: ${nl(n)} goede stuks${extra}`);
 }
 
+// 08-12: afsluiten zonder (geslaagde) run, bv. als twee prints als één run
+// geregistreerd werden. Productiekost zonder metingen → onvolledig (gemeld).
+export function voltooiZonderRun(db, o, aantalGoed) {
+  if (o.voltooid_op || o.geannuleerd_op) throw new DomeinFout('Deze printopdracht is al afgesloten.');
+  if (o.status === 'bezig') throw new DomeinFout('De print loopt nog.');
+  if (o.runs.some(r => r.uitkomst === 'klaar')) throw new DomeinFout('Er is een geslaagde run: bevestig de opdracht gewoon.');
+  const n = getal(aantalGoed, 'Aantal goede stuks');
+  const pk = productiekost(db, o, n);
+  const ontbreekt = ['geen gemeten run (met de hand afgesloten)', ...pk.ontbreekt].join('; ');
+  db.prepare(`UPDATE printopdrachten SET aantal_goed = ?, voltooid_op = datetime('now'), productiekost_stuk = ?, arbeid_stuk = ?, kost_onvolledig = 1, kost_ontbreekt = ?, kost_detail = ? WHERE id = ?`)
+    .run(n, pk.per_stuk, pk.arbeid_stuk, ontbreekt, detailJson(pk), o.id);
+  const nl = v => String(v).replace('.', ',');
+  if (o.eindproduct_id && n > 0) {
+    boekIn(db, { artikelId: o.eindproduct_id, aantal: n, prijs: pk.per_stuk != null ? Math.round(pk.per_stuk * 10000) / 10000 : null, reden: 'productie',
+      bronType: 'printopdracht', bronId: o.id, notitie: `Printopdracht "${o.naam}" (zonder run afgesloten)` });
+  }
+  if (o.dossier_id) logGebeurtenis(db, 'dossier', o.dossier_id, 'status', `Printopdracht "${o.naam}" met de hand afgesloten (zonder run): ${nl(n)} goede stuks`);
+}
+
 // Wat deze printopdracht in voorraad boekte (en nog niet teruggedraaid is).
 function geboekt(db, opdrachtId) {
   return db.prepare(`SELECT COALESCE(SUM(aantal), 0) n FROM voorraad_mutaties WHERE bron_type = 'printopdracht' AND bron_id = ?`).get(opdrachtId).n;

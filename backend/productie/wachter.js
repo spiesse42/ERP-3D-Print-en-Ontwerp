@@ -34,6 +34,8 @@ const EINDE_MS = () => (process.env.PRINTERWACHTER_EINDE_S != null ? Number(proc
 const cache = new Map();      // printer_id → { lezing, bijgewerkt_op, fout }
 const eindTeller = new Map(); // printer_id → { n, sinds, reden } opeenvolgende "einde"-metingen
 const laatstVrij = new Map(); // printer_id → laatste tijdstip waarop de printer NIET printte
+// 08-12: laatste voortgang per lopende run (nieuwe print herkennen zonder lange pauze)
+const laatsteVoortgang = new Map(); // printer_id → { runId, voortgang, bestand, hoog_op }
 const aanTeVullen = new Set(); // onvolledige runs: kWh aanvullen uit de HA-geschiedenis
 export const liveCache = () => cache;
 
@@ -87,11 +89,23 @@ export function startRun(db, printer, { bestand = null, kwh = null, gestart_op =
   return Number(id);
 }
 
-export function sluitRun(db, run, uitkomst, kwhMeter = null) {
+export function sluitRun(db, run, uitkomst, kwhMeter = null, eind = null) {
   const kwhEind = kwhMeter ?? null;
   const kwh = kwhVanRun(db, { ...run, kwh_eind: kwhEind });
   db.prepare(`UPDATE printruns SET uitkomst = ?, geeindigd_op = ?, kwh_eind = ?, kwh = ? WHERE id = ?`)
-    .run(uitkomst, nu(), kwhEind, Math.round(kwh * 10000) / 10000, run.id);
+    .run(uitkomst, eind || nu(), kwhEind, Math.round(kwh * 10000) / 10000, run.id);
+}
+
+// 08-12: is dit een NIEUWE print terwijl de vorige run nog openstaat? (de
+// volgende print binnen de 2 minuten van het einde-uitstel gestart, bv. plaat
+// gewisseld en meteen herstart). Tekens: de voortgang valt terug van ±100 %
+// naar het begin, of de printer print een ander bestand.
+export function nieuwePrint(vorig, lezing) {
+  if (!vorig) return false;
+  const v = lezing.voortgang;
+  const terug = vorig.voortgang != null && vorig.voortgang >= 95 && v != null && v < 50;
+  const ander = !!(vorig.bestand && lezing.bestand && vorig.bestand !== lezing.bestand);
+  return terug || ander;
 }
 
 const RANG = { vrij: 0, klaar: 1, geannuleerd: 2, mislukt: 3 };
@@ -117,6 +131,18 @@ function verwerk(db, printer, lezing) {
 
   if (!actief && lezing.status !== 'offline' && lezing.status !== 'onbekend') laatstVrij.set(printer.id, nu());
   if (actief) {
+    // 08-12: vorige print klaar en meteen een nieuwe gestart → vorige run sluiten (klaar), nieuwe beginnen
+    const vorig = laatsteVoortgang.get(printer.id);
+    if (run && vorig?.runId === run.id && nieuwePrint(vorig, lezing)) {
+      const e = eindTeller.get(printer.id);
+      sluitRun(db, run, 'klaar', lezing.kwh_meter, e?.sinds ? new Date(e.sinds).toISOString() : vorig.hoog_op || null);
+      gesloten = 'klaar';
+      runId = startRun(db, printer, { bestand: lezing.bestand, kwh: lezing.kwh_meter });
+      laatsteVoortgang.set(printer.id, { runId, voortgang: lezing.voortgang, bestand: lezing.bestand, hoog_op: null });
+      eindTeller.delete(printer.id);
+      if (lezing.watt != null && lezing.watt >= 0) db.prepare('INSERT INTO wattmetingen (run_id, tijdstip, watt) VALUES (?,?,?)').run(runId, nu(), lezing.watt);
+      return gesloten;
+    }
     eindTeller.delete(printer.id);
     if (!run) {
       // valse annulatie? zelfde bestand kort na een mislukte/geannuleerde run
@@ -137,6 +163,10 @@ function verwerk(db, printer, lezing) {
         if (gemist && printer.kwh_entity) aanTeVullen.add(runId);
       }
     }
+    const w = laatsteVoortgang.get(printer.id);
+    laatsteVoortgang.set(printer.id, { runId, voortgang: lezing.voortgang ?? (w?.runId === runId ? w.voortgang : null),
+      bestand: lezing.bestand || (w?.runId === runId ? w.bestand : null),
+      hoog_op: lezing.voortgang >= 95 ? (w?.runId === runId && w.hoog_op ? w.hoog_op : nu()) : null });
     if (lezing.bestand) db.prepare('UPDATE printruns SET bestand = COALESCE(bestand, ?) WHERE id = ?').run(lezing.bestand, runId);
     if (lezing.gewicht_g != null) db.prepare('UPDATE printruns SET gewicht_g = ? WHERE id = ?').run(lezing.gewicht_g, runId);
   } else if (einde && run) {
@@ -242,4 +272,4 @@ export function startWachter() {
   timer = setInterval(lus, INTERVAL_MS());
   console.log(`Printerwachter gestart (elke ${INTERVAL_MS() / 1000} s)`);
 }
-export function stopWachter() { if (timer) clearInterval(timer); timer = null; cache.clear(); eindTeller.clear(); laatstVrij.clear(); }
+export function stopWachter() { if (timer) clearInterval(timer); timer = null; cache.clear(); eindTeller.clear(); laatstVrij.clear(); laatsteVoortgang.clear(); }
