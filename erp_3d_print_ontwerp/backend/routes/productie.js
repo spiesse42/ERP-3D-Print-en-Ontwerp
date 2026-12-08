@@ -12,7 +12,8 @@ import { DomeinFout } from '../domein/hulp.js';
 import { haStaten, haDienst, haCameraBeeld, haIngesteld, HaFout, meterOp } from '../integraties/homeassistant.js';
 import { leesPrinter, werkendeEntiteitenVan, werkendeEntiteit, KOPPELINGEN } from '../productie/adapters.js';
 import { liveCache, openRun, kwhVanRun, kwhUitMetingen, startRun, sluitRun, tik, INTERVAL_MS, vulAan } from '../productie/wachter.js';
-import { OPDRACHT_STATUS, INTERN, leesOpdrachten, leesOpdracht, maakOpdracht, wijzigOpdracht, verschuif, bevestig, heropen, annuleer, verwijder, verwijderMetRegel,
+import { splitsVoorstel, splitsRun } from '../productie/runsplitsen.js';
+import { OPDRACHT_STATUS, INTERN, leesOpdrachten, leesOpdracht, maakOpdracht, wijzigOpdracht, verschuif, bevestig, voltooiZonderRun, heropen, annuleer, verwijder, verwijderMetRegel,
   voorstelVoorRun, volgendeOpdracht, koppelRun, ontkoppelRun, synchroniseer, herbereken, leesMaterialen, zetMaterialen,
   zetOpEenPlaat, haalVanPlaat, bevestigPlaat, herprintSamen } from '../productie/opdrachten.js';
 import { productiekost } from '../productie/kost.js';
@@ -289,6 +290,24 @@ r.post('/opdrachten/:id/:richting(op|neer)', metFouten((req, res) => {
   const o = opdracht(db, req.params.id);
   db.transaction(() => verschuif(db, o, req.params.richting))();
   res.json({ ok: true });
+}));
+// 08-12: afsluiten zonder run (aantal goede stuks met de hand)
+r.post('/opdrachten/:id/voltooi-zonder-run', metFouten((req, res) => {
+  const db = getDb();
+  const o = opdracht(db, req.params.id);
+  db.transaction(() => {
+    voltooiZonderRun(db, o, req.body?.aantal_goed);
+    if (o.dossier_id) synchroniseer(db, o.dossier_id);
+  })();
+  res.json(leesOpdracht(db, o.id));
+}));
+// 08-12: run splitsen (twee prints als één run geregistreerd)
+r.get('/runs/:id/splitsvoorstel', metFouten((req, res) => res.json(splitsVoorstel(getDb(), run(getDb(), req.params.id)))));
+r.post('/runs/:id/splits', metFouten((req, res) => {
+  const db = getDb();
+  const x = run(db, req.params.id);
+  const nieuw = db.transaction(() => splitsRun(db, x, { eind1: req.body?.eind1, start2: req.body?.start2 }))();
+  res.json({ deel1: runInfo(db, run(db, x.id), null), deel2: runInfo(db, run(db, nieuw), null) });
 }));
 // Losse opdracht: het filament mag meekomen (bevestigvenster, 26-09) en
 // wordt in dezelfde transactie eerst bewaard.
