@@ -28,12 +28,14 @@ export function RunDialoog({ run, onSluit, onKlaar }) {
   const [bezig, setBezig] = useState(false);
   // corrigeren (25-09): uitkomst en starttijd, zolang de printopdracht niet bevestigd is
   const [corr, setCorr] = useState(null);
+  const [splitsen, setSplitsen] = useState(false);
   const vast = !!run.opdracht?.voltooid_op;
   async function doe(fn, tekst) {
     setBezig(true);
     try { await fn(); melding(tekst); await onKlaar(); } catch (e) { melding(e.message, 'fout'); setBezig(false); }
   }
   if (koppelen) return <KoppelDialoog run={run} onSluit={() => setKoppelen(false)} onKlaar={onKlaar} />;
+  if (splitsen) return <SplitsDialoog run={run} onSluit={() => setSplitsen(false)} onKlaar={onKlaar} />;
   const aanvullen = run.uitkomst !== 'bezig' ? (run.onvolledig || run.kwh == null || run.kwh === 0) : run.onvolledig;
   return (
     <Dialoog titel={`Run · ${run.printer}`} onSluit={onSluit}
@@ -41,6 +43,7 @@ export function RunDialoog({ run, onSluit, onKlaar }) {
         {run.bron === 'manueel' && run.uitkomst !== 'bezig' && !run.opdracht && <button type="button" className="btn ghost" disabled={bezig}
           onClick={async () => { if (await bevestig({ titel: 'Run verwijderen', tekst: 'Deze met de hand toegevoegde run verwijderen?', bevestigLabel: 'Verwijderen', gevaarlijk: true })) doe(() => api.delete(`/productie/runs/${run.id}`), 'Run verwijderd.'); }}>Verwijderen</button>}
         {(run.opdracht || run.intern) && <button type="button" className="btn ghost" disabled={bezig} onClick={() => doe(() => api.post(`/productie/runs/${run.id}/ontkoppel`), 'Koppeling verwijderd.')}>Ontkoppelen</button>}
+        {run.uitkomst !== 'bezig' && !vast && <button type="button" className="btn ghost" disabled={bezig} onClick={() => setSplitsen(true)} title="Twee prints die als één run geregistreerd werden">Splitsen…</button>}
         {aanvullen && <button type="button" className="btn" disabled={bezig} onClick={() => doe(() => api.post(`/productie/runs/${run.id}/aanvullen`), 'Verbruik aangevuld uit Home Assistant.')}>Verbruik aanvullen</button>}
         <span style={{ flex: 1 }} />
         <button type="button" className="btn" onClick={onSluit}>Sluiten</button>
@@ -85,6 +88,45 @@ export function RunDialoog({ run, onSluit, onKlaar }) {
           </div>
         </div></div>
       )}
+    </Dialoog>
+  );
+}
+
+// 08-12: twee prints die als één run geregistreerd werden (nieuwe print
+// gestart binnen het einde-uitstel) opsplitsen. Voorstel uit het verbruik.
+function SplitsDialoog({ run, onSluit, onKlaar }) {
+  const { melding } = useOmgeving();
+  const [v, setV] = useState(null);
+  const [f, setF] = useState(null);
+  const [bezig, setBezig] = useState(false);
+  useEffect(() => {
+    let weg = false;
+    api.get(`/productie/runs/${run.id}/splitsvoorstel`).then(r => { if (!weg) { setV(r); setF({ eind1: lokaal(r.eind1), start2: lokaal(r.start2) }); } })
+      .catch(e => { melding(e.message, 'fout'); onSluit(); });
+    return () => { weg = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [run.id]);
+  async function ok() {
+    setBezig(true);
+    try {
+      const r = await api.post(`/productie/runs/${run.id}/splits`, { eind1: new Date(f.eind1).toISOString(), start2: new Date(f.start2 || f.eind1).toISOString() });
+      melding(`Run gesplitst. Deel 2 (${duur(r.deel2.duur_min)}) staat nu apart: koppel het aan de juiste printopdracht.`);
+      await onKlaar();
+    } catch (e) { melding(e.message, 'fout'); setBezig(false); }
+  }
+  return (
+    <Dialoog titel={`Run splitsen · ${run.printer}`} onSluit={onSluit}
+      voet={<><button type="button" className="btn" onClick={onSluit}>Terug</button><button type="button" className="btn primary" disabled={bezig || !f?.eind1} onClick={ok}>Splitsen</button></>}>
+      <p style={{ marginTop: 0 }}>Gebruik dit als je een nieuwe print startte vlak nadat de vorige klaar was, en beide als één run geregistreerd werden.
+        Deel 1 blijft bij deze run (en zijn koppeling); deel 2 wordt een aparte run die je daarna koppelt. Het verbruik wordt verdeeld.</p>
+      <p className="sub">Run: {datumTijd(run.gestart_op)} → {datumTijd(run.geeindigd_op)} ({duur(run.duur_min)})</p>
+      {!v ? <p className="sub">Voorstel berekenen…</p> : <>
+        <p className="note">{v.uitleg}</p>
+        <div className="fgrid">
+          <div><label htmlFor="sp-eind">Eerste print klaar om</label><input id="sp-eind" type="datetime-local" className="inp" value={f.eind1} onChange={e => setF(x => ({ ...x, eind1: e.target.value }))} /></div>
+          <div><label htmlFor="sp-start">Tweede print gestart om</label><input id="sp-start" type="datetime-local" className="inp" value={f.start2} onChange={e => setF(x => ({ ...x, start2: e.target.value }))} /></div>
+        </div>
+      </>}
     </Dialoog>
   );
 }
