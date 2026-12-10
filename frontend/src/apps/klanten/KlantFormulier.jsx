@@ -16,6 +16,10 @@ function Invoer({ id, waarde, onWijzig, ...rest }) {
 export default function KlantFormulier() {
   const { id } = useParams();
   const [params] = useSearchParams();
+  // 10-12: vanuit een dossier geopend → terugknop naar dat dossier
+  const terugPad = params.get('terug');
+  const terug = terugPad && /^\/dossiers\/\d+$/.test(terugPad)
+    ? { label: `Dossier ${params.get('terug_label') || ''}`.trim(), naar: terugPad } : { label: 'Klanten', naar: '/klanten' };
   const nieuw = id === 'nieuw';
   const { melding, bevestig, zetVuil, navigeer } = useOmgeving();
   const { data: klant, fout, herlaad } = useData(nieuw ? null : `/klanten/${id}`);
@@ -133,7 +137,7 @@ export default function KlantFormulier() {
         <div className="sheet">
           <FormKnoppen vuil={vuil} nieuw={nieuw} bezig={bezig} onOpslaan={opslaan} onVerwerp={verwerp}
             gearchiveerd={archief} onArchiveer={nieuw ? null : archiveer} onVerwijder={nieuw ? null : verwijder}
-            terug={{ label: 'Klanten', naar: '/klanten' }} />
+            terug={terug} />
           <div className="sheet-head">
             <div className="kop">
               <div className="seg" role="group" aria-label="Type klant" style={{ marginBottom: 8 }}>

@@ -71,3 +71,36 @@ export function splitsRun(db, run, { eind1, start2 }) {
   db.prepare('UPDATE printruns SET kwh = ? WHERE id = ?').run(r4(k2), id);
   return id;
 }
+
+// 10-12: het omgekeerde — een (te korte) run samenvoegen met de volgende run
+// op dezelfde printer, bv. de extra run van 0-6 min die de wachter bij de
+// start van een print aanmaakte (opwarmen/filament laden). De volgende run
+// blijft bestaan (kan nog lopen) en begint voortaan bij deze run.
+export const SAMENVOEG_MIN = 15;
+export function volgendeRun(db, run) {
+  return db.prepare(`SELECT * FROM printruns WHERE printer_id = ? AND id <> ? AND (gestart_op > ? OR (gestart_op = ? AND id > ?))
+    ORDER BY gestart_op, id LIMIT 1`).get(run.printer_id, run.id, run.gestart_op, run.gestart_op, run.id) || null;
+}
+export function voegSamen(db, run) {
+  if (!run.geeindigd_op || run.uitkomst === 'bezig') throw new DomeinFout('Een lopende run kan niet samengevoegd worden.');
+  const v = volgendeRun(db, run);
+  if (!v || Date.parse(v.gestart_op) - Date.parse(run.geeindigd_op) > SAMENVOEG_MIN * 60000)
+    throw new DomeinFout(`Er is geen volgende run op deze printer die binnen ${SAMENVOEG_MIN} min na deze run start.`);
+  for (const x of [run, v]) {
+    if (x.printopdracht_id && db.prepare('SELECT voltooid_op FROM printopdrachten WHERE id = ?').get(x.printopdracht_id)?.voltooid_op)
+      throw new DomeinFout('Een van beide runs hoort bij een bevestigde printopdracht. Heropen die eerst.');
+  }
+  const sleutel = x => (x.printopdracht_id ? `o${x.printopdracht_id}` : x.intern ? `i${x.intern}` : null);
+  if (sleutel(run) && sleutel(v) && sleutel(run) !== sleutel(v)) throw new DomeinFout('Beide runs zijn anders gekoppeld: ontkoppel er eerst één.');
+  const koppel = sleutel(v) ? v : run;
+  const loopt = v.uitkomst === 'bezig';
+  const kwh = loopt ? null : (run.kwh != null && v.kwh != null ? Math.round((run.kwh + v.kwh) * 10000) / 10000 : null);
+  const onvolledig = run.onvolledig || (!loopt && (v.onvolledig || kwh == null)) ? 1 : 0;
+  db.prepare(`UPDATE printruns SET gestart_op = ?, kwh_start = ?, kwh = ?, onvolledig = ?, printopdracht_id = ?, intern = ?,
+    bestand = COALESCE(bestand, ?), gewicht_g = COALESCE(gewicht_g, ?), foto = COALESCE(foto, ?) WHERE id = ?`)
+    .run(run.gestart_op, run.kwh_start ?? null, kwh, onvolledig, koppel.printopdracht_id ?? null, koppel.intern ?? null,
+      run.bestand, run.gewicht_g, run.foto, v.id);
+  db.prepare('UPDATE wattmetingen SET run_id = ? WHERE run_id = ?').run(v.id, run.id);
+  db.prepare('DELETE FROM printruns WHERE id = ?').run(run.id);
+  return v.id;
+}

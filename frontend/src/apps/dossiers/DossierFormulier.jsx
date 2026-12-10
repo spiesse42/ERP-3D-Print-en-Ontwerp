@@ -225,6 +225,8 @@ export default function DossierFormulier() {
   </>;
   const stappen = nieuw ? ['nieuw'] : d.stappen;
 
+  // 10-12: naar de klantenfiche en terug naar dit dossier
+  const klantLink = !nieuw && d.klant_id ? `/klanten/${d.klant_id}?terug=${encodeURIComponent(`/dossiers/${d.id}`)}&terug_label=${encodeURIComponent(d.nummer)}` : null;
   return (
     <>
       <ControlePaneel kruimels={[{ label: 'Dossiers', naar: '/dossiers' }, { label: nieuw ? 'Nieuw' : d.nummer, mono: true }]} />
@@ -250,6 +252,7 @@ export default function DossierFormulier() {
             <div className="kop">
               <div className="nr">Dossier{!nieuw && ` · ${SOORT[d.soort]}`}</div>
               <h2 className="mono-titel">{nieuw ? 'Nieuw' : d.nummer}</h2>
+              {!nieuw && d.klant_id && <div className="sub" style={{ marginTop: 2 }}><Link naar={klantLink} title="Naar de klantenfiche">{d.klant}</Link></div>}
             </div>
           </div>
           <div className="fields">
@@ -263,7 +266,7 @@ export default function DossierFormulier() {
                 </select>
               </Veld>
               <Veld label="Klant" id="d-klant" hint={klantOpdracht ? null : 'Optioneel bij een voorraad- of intern dossier.'}>
-                {kopVast ? (d.klant_id ? <Link naar={`/klanten/${d.klant_id}`}>{d.klant}</Link> : <span className="sub">—</span>) : (
+                {kopVast ? (d.klant_id ? <Link naar={klantLink}>{d.klant}</Link> : <span className="sub">—</span>) : (
                   <KeuzeMetToevoegen id="d-klant" ariaLabel="Klant" waarde={form.kop.klant_id} leegLabel="Geen klant"
                     opties={klantOpties} onKies={zetKop('klant_id')} onNieuw={nieuweKlant} watLabel="klant" />
                 )}

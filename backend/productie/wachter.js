@@ -100,10 +100,14 @@ export function sluitRun(db, run, uitkomst, kwhMeter = null, eind = null) {
 // volgende print binnen de 2 minuten van het einde-uitstel gestart, bv. plaat
 // gewisseld en meteen herstart). Tekens: de voortgang valt terug van ±100 %
 // naar het begin, of de printer print een ander bestand.
+// 10-12: enkel als déze run zelf gelopen heeft (voortgang onder 95 gezien en
+// daarna ±100 % gehaald). Bij de start van een print meldt de printer
+// tijdens opwarmen/kalibreren/filament laden vaak nog de 100 % en de
+// bestandsnaam van de vorige taak — dat gaf telkens een extra run van 0-6 min.
 export function nieuwePrint(vorig, lezing) {
-  if (!vorig) return false;
+  if (!vorig?.gelopen || vorig.voortgang == null || vorig.voortgang < 95) return false;
   const v = lezing.voortgang;
-  const terug = vorig.voortgang != null && vorig.voortgang >= 95 && v != null && v < 50;
+  const terug = v != null && v < 50;
   const ander = !!(vorig.bestand && lezing.bestand && vorig.bestand !== lezing.bestand);
   return terug || ander;
 }
@@ -138,7 +142,8 @@ function verwerk(db, printer, lezing) {
       sluitRun(db, run, 'klaar', lezing.kwh_meter, e?.sinds ? new Date(e.sinds).toISOString() : vorig.hoog_op || null);
       gesloten = 'klaar';
       runId = startRun(db, printer, { bestand: lezing.bestand, kwh: lezing.kwh_meter });
-      laatsteVoortgang.set(printer.id, { runId, voortgang: lezing.voortgang, bestand: lezing.bestand, hoog_op: null });
+      laatsteVoortgang.set(printer.id, { runId, voortgang: lezing.voortgang, bestand: lezing.bestand, hoog_op: null, gelopen: lezing.voortgang != null && lezing.voortgang < 95 });
+      if (lezing.bestand) db.prepare('UPDATE printruns SET bestand = ? WHERE id = ?').run(lezing.bestand, runId);
       eindTeller.delete(printer.id);
       if (lezing.watt != null && lezing.watt >= 0) db.prepare('INSERT INTO wattmetingen (run_id, tijdstip, watt) VALUES (?,?,?)').run(runId, nu(), lezing.watt);
       return gesloten;
@@ -163,11 +168,15 @@ function verwerk(db, printer, lezing) {
         if (gemist && printer.kwh_entity) aanTeVullen.add(runId);
       }
     }
-    const w = laatsteVoortgang.get(printer.id);
-    laatsteVoortgang.set(printer.id, { runId, voortgang: lezing.voortgang ?? (w?.runId === runId ? w.voortgang : null),
-      bestand: lezing.bestand || (w?.runId === runId ? w.bestand : null),
-      hoog_op: lezing.voortgang >= 95 ? (w?.runId === runId && w.hoog_op ? w.hoog_op : nu()) : null });
-    if (lezing.bestand) db.prepare('UPDATE printruns SET bestand = COALESCE(bestand, ?) WHERE id = ?').run(lezing.bestand, runId);
+    const w0 = laatsteVoortgang.get(printer.id);
+    const w = w0?.runId === runId ? w0 : null;
+    const gelopen = !!w?.gelopen || (lezing.voortgang != null && lezing.voortgang < 95);
+    laatsteVoortgang.set(printer.id, { runId, voortgang: lezing.voortgang ?? w?.voortgang ?? null,
+      bestand: lezing.bestand || w?.bestand || null, gelopen,
+      hoog_op: lezing.voortgang >= 95 ? (w?.hoog_op || nu()) : null });
+    // 10-12: zolang de run nog niet echt liep, mag de bestandsnaam nog wijzigen
+    // (eerst nog de naam van de vorige taak, daarna de echte)
+    if (lezing.bestand) db.prepare(gelopen && w?.gelopen ? 'UPDATE printruns SET bestand = COALESCE(bestand, ?) WHERE id = ?' : 'UPDATE printruns SET bestand = ? WHERE id = ?').run(lezing.bestand, runId);
     if (lezing.gewicht_g != null) db.prepare('UPDATE printruns SET gewicht_g = ? WHERE id = ?').run(lezing.gewicht_g, runId);
   } else if (einde && run) {
     // De sterkste reden die we tijdens het einde zagen telt: mislukt >
