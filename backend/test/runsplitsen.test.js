@@ -39,13 +39,36 @@ test('R1. volgende print binnen 2 min (voortgang 100 → 0): toch twee runs', as
   assert.equal(runs.length, 2, 'twee runs');
   assert.equal(runs[0].uitkomst, 'klaar');
   assert.equal(runs[1].uitkomst, 'bezig');
-  // ander bestand zonder pauze: ook een nieuwe run
-  zet({ [`${A1}printvoortgang`]: 30, [`${A1}taaknaam`]: 'ander.3mf' }); await tik();
+  // ander bestand zonder pauze (na ±100 %): ook een nieuwe run
+  zet({ [`${A1}printvoortgang`]: 100 }); await tik();
+  zet({ [`${A1}printvoortgang`]: 100, [`${A1}taaknaam`]: 'ander.3mf' }); await tik();
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM printruns WHERE printer_id = ?').get(mini).n, 3);
+  zet({ [`${A1}printvoortgang`]: 30 }); await tik();
   assert.equal(db.prepare('SELECT COUNT(*) n FROM printruns WHERE printer_id = ?').get(mini).n, 3);
   // gewone voortgang zonder terugval: geen nieuwe run
   zet({ [`${A1}printvoortgang`]: 60 }); await tik();
   assert.equal(db.prepare('SELECT COUNT(*) n FROM printruns WHERE printer_id = ?').get(mini).n, 3);
   zet({ [`${A1}printstatus`]: 'idle' });
+});
+
+test('R1b. start van een print met nog de 100 % en naam van de vorige taak: géén extra run', async () => {
+  const db = getDb();
+  // vorige print helemaal afgelopen (einde-uitstel voorbij)
+  zet({ [`${A1}printstatus`]: 'idle' }); await tik();
+  db.prepare(`UPDATE printruns SET uitkomst = 'klaar', geeindigd_op = datetime('now') WHERE printer_id = ? AND geeindigd_op IS NULL`).run(mini);
+  const voor = db.prepare('SELECT COUNT(*) n FROM printruns WHERE printer_id = ?').get(mini).n;
+  // opwarmen / filament laden: de printer meldt nog de oude taak op 100 %
+  zet({ [`${A1}printstatus`]: 'running', [`${A1}printvoortgang`]: 100, [`${A1}taaknaam`]: 'ander.3mf' }); await tik();
+  zet({ [`${A1}printvoortgang`]: 100 }); await tik();
+  // de echte taak komt door
+  zet({ [`${A1}printvoortgang`]: 0, [`${A1}taaknaam`]: 'nieuw.3mf' }); await tik();
+  zet({ [`${A1}printvoortgang`]: 5 }); await tik();
+  const runs = db.prepare('SELECT * FROM printruns WHERE printer_id = ? ORDER BY id').all(mini);
+  assert.equal(runs.length, voor + 1, 'één run voor de nieuwe print');
+  assert.equal(runs.at(-1).bestand, 'nieuw.3mf');
+  assert.equal(runs.at(-1).uitkomst, 'bezig');
+  zet({ [`${A1}printstatus`]: 'idle' }); await tik();
+  db.prepare(`UPDATE printruns SET uitkomst = 'klaar', geeindigd_op = datetime('now') WHERE printer_id = ? AND geeindigd_op IS NULL`).run(mini);
 });
 
 test('R2. samengevoegde run splitsen (voorstel uit het verbruik) en afsluiten zonder run', async () => {
@@ -79,4 +102,27 @@ test('R2. samengevoegde run splitsen (voorstel uit het verbruik) en afsluiten zo
   assert.equal(z.data.kost_onvolledig, 1);
   assert.match(z.data.kost_ontbreekt, /met de hand afgesloten/);
   assert.equal((await vraag('GET', `/dossiers/${d.id}`)).data.productie.status, 'klaar');
+});
+
+test('R3. korte run samenvoegen met de volgende run', async () => {
+  const db = getDb();
+  const t = m => new Date(Date.UTC(2026, 11, 9, 8, 0) + m * 60000).toISOString();
+  const ins = db.prepare(`INSERT INTO printruns (printer_id, gestart_op, geeindigd_op, uitkomst, bestand, kwh, gewicht_g) VALUES (?,?,?,?,?,?,?)`);
+  const kort = Number(ins.run(mini, t(0), t(5), 'klaar', 'oud.3mf', 0.02, null).lastInsertRowid);
+  const echt = Number(ins.run(mini, t(5), t(300), 'klaar', 'echt.3mf', 0.5, 80).lastInsertRowid);
+  db.prepare('INSERT INTO wattmetingen (run_id, tijdstip, watt) VALUES (?,?,?)').run(kort, t(2), 150);
+  const info = await vraag('GET', `/productie/runs/${kort}`);
+  assert.equal(info.data.samenvoegbaar?.id, echt);
+  const r = await vraag('POST', `/productie/runs/${kort}/samenvoegen`);
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.id, echt);
+  const x = db.prepare('SELECT * FROM printruns WHERE id = ?').get(echt);
+  assert.equal(x.gestart_op, t(0));
+  assert.equal(x.kwh, 0.52);
+  assert.equal(x.bestand, 'echt.3mf');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM printruns WHERE id = ?').get(kort).n, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM wattmetingen WHERE run_id = ?').get(echt).n, 1);
+  // geen volgende run kort erna → fout
+  const r2 = await vraag('POST', `/productie/runs/${echt}/samenvoegen`);
+  assert.equal(r2.status, 400);
 });

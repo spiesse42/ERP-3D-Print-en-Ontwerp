@@ -12,7 +12,7 @@ import { DomeinFout } from '../domein/hulp.js';
 import { haStaten, haDienst, haCameraBeeld, haIngesteld, HaFout, meterOp } from '../integraties/homeassistant.js';
 import { leesPrinter, werkendeEntiteitenVan, werkendeEntiteit, KOPPELINGEN } from '../productie/adapters.js';
 import { liveCache, openRun, kwhVanRun, kwhUitMetingen, startRun, sluitRun, tik, INTERVAL_MS, vulAan } from '../productie/wachter.js';
-import { splitsVoorstel, splitsRun } from '../productie/runsplitsen.js';
+import { splitsVoorstel, splitsRun, voegSamen, volgendeRun, SAMENVOEG_MIN } from '../productie/runsplitsen.js';
 import { OPDRACHT_STATUS, INTERN, leesOpdrachten, leesOpdracht, maakOpdracht, wijzigOpdracht, verschuif, bevestig, voltooiZonderRun, heropen, annuleer, verwijder, verwijderMetRegel,
   voorstelVoorRun, volgendeOpdracht, koppelRun, ontkoppelRun, synchroniseer, herbereken, leesMaterialen, zetMaterialen,
   zetOpEenPlaat, haalVanPlaat, bevestigPlaat, herprintSamen } from '../productie/opdrachten.js';
@@ -56,7 +56,14 @@ function runInfo(db, run, lezing) {
     duur_min: Math.round((einde - Date.parse(run.gestart_op)) / 60000), bron: run.bron, onvolledig: !!run.onvolledig, aangevuld: !!run.aangevuld,
     gewicht_g: run.gewicht_g, foto: !!run.foto, kwh: r4(run.kwh ?? kwhVanRun(db, run, lezing?.kwh_meter ?? null)),
     opdracht, intern: run.intern, intern_label: run.intern ? INTERN[run.intern] : null, te_koppelen,
-    voorstel: te_koppelen ? voorstelVoorRun(db, run) : null };
+    voorstel: te_koppelen ? voorstelVoorRun(db, run) : null, samenvoegbaar: samenvoegbaar(db, run) };
+}
+// 10-12: start de volgende run op deze printer kort na deze? (samenvoegen)
+function samenvoegbaar(db, run) {
+  if (!run.geeindigd_op) return null;
+  const v = volgendeRun(db, run);
+  if (!v || Date.parse(v.gestart_op) - Date.parse(run.geeindigd_op) > SAMENVOEG_MIN * 60000) return null;
+  return { id: v.id, gestart_op: v.gestart_op, bestand: v.bestand };
 }
 function run(db, id) {
   const x = db.prepare('SELECT * FROM printruns WHERE id = ?').get(Number(id));
@@ -303,6 +310,13 @@ r.post('/opdrachten/:id/voltooi-zonder-run', metFouten((req, res) => {
 }));
 // 08-12: run splitsen (twee prints als één run geregistreerd)
 r.get('/runs/:id/splitsvoorstel', metFouten((req, res) => res.json(splitsVoorstel(getDb(), run(getDb(), req.params.id)))));
+// 10-12: samenvoegen met de volgende run (te korte run bij de start van een print)
+r.post('/runs/:id/samenvoegen', metFouten((req, res) => {
+  const db = getDb();
+  const x = run(db, req.params.id);
+  const id = db.transaction(() => voegSamen(db, x))();
+  res.json(runInfo(db, run(db, id), null));
+}));
 r.post('/runs/:id/splits', metFouten((req, res) => {
   const db = getDb();
   const x = run(db, req.params.id);
