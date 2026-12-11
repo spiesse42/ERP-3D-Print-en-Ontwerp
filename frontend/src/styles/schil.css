@@ -378,7 +378,7 @@ label.btn.bezig { opacity:.6; pointer-events:none; }
 /* ── dossiers (stap 5a) ── */
 fieldset.regeleditor { border:0; margin:0; padding:0; min-width:0; }
 fieldset.regeleditor:disabled .inp { color:var(--ink); border-bottom-color:transparent; }
-fieldset.regeleditor:disabled .regel-kop > button, fieldset.regeleditor:disabled .materiaal > button, fieldset.regeleditor:disabled .linkish { display:none; }
+fieldset.regeleditor:disabled .regel-kop > button, fieldset.regeleditor:disabled .materiaal > button:not(.filkeuze), fieldset.regeleditor:disabled .linkish { display:none; }
 .kanban { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(240px,1fr); gap:12px; padding:0 16px 16px; overflow:auto; align-items:stretch; overscroll-behavior:contain; }
 .kanban .kolom { margin-top:14px; }
 .kolom { background:var(--sunken); border-radius:var(--radius-lg); padding:8px; display:flex; flex-direction:column; gap:8px; min-width:0; }
@@ -728,6 +728,9 @@ label.keuze input { margin-top:3px; }
 /* 02-12: filament kiezen met kleurbolletje (FilamentKeuze) */
 .filkeuze { display:flex; align-items:center; gap:8px; text-align:left; cursor:pointer; min-width:0; width:100%; }
 .filkeuze:disabled { cursor:default; opacity:.6; }
+/* 11-12: in een vergrendeld dossier gewoon leesbaar tonen (zoals de andere velden) */
+fieldset.regeleditor:disabled .filkeuze { opacity:1; }
+fieldset.regeleditor:disabled .filkeuze-pijl { display:none; }
 .filkeuze-naam { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .filkeuze-naam.leeg { color:var(--muted); }
 .filkeuze-pijl { color:var(--muted); font-size:12px; }
