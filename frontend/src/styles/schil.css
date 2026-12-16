@@ -745,3 +745,7 @@ fieldset.regeleditor:disabled .filkeuze-pijl { display:none; }
 .filkeuze-optie.actief { background:var(--accent-dim); }
 .filkeuze-optie.gekozen { font-weight:700; }
 .filkeuze-optie.leeg { color:var(--muted); }
+
+/* 16-12: bestanden van de klantenmap (Google Drive) */
+.drivelijst { list-style:none; margin:4px 0; }
+.drivelijst li { padding:3px 0; overflow-wrap:anywhere; }

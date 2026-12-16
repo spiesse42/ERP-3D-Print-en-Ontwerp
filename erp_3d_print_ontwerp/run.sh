@@ -25,6 +25,9 @@ if [ -f /data/options.json ]; then
   export SUPABASE_URL="$(optie supabase_url)"
   export SUPABASE_KEY="$(optie supabase_key)"
   export SANITY_TOKEN="$(optie sanity_token)"
+  # klantenmappen op Google Drive (16-12): Apps Script-web-app + eigen sleutel
+  export DRIVE_SCRIPT_URL="$(optie drive_script_url)"
+  export DRIVE_SLEUTEL="$(optie drive_sleutel)"
 fi
 # Backup terugzetten: leg het bestand als "terugzetten.db" in de add-on-map
 # (/addon_configs/<…>_erp_3d_print_ontwerp via Samba/SSH) en herstart de add-on.

@@ -39,6 +39,8 @@ options:
   supabase_url: ""
   supabase_key: ""
   sanity_token: ""
+  drive_script_url: ""
+  drive_sleutel: ""
 schema:
   gemini_api_key: password?
   gemini_model: str?
@@ -53,3 +55,5 @@ schema:
   supabase_url: str?
   supabase_key: password?
   sanity_token: password?
+  drive_script_url: str?
+  drive_sleutel: password?
