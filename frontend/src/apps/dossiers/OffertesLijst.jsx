@@ -4,6 +4,7 @@ import { useOmgeving } from '../../schil/Omgeving.jsx';
 import { ControlePaneel, Chip, Lijst, Laden, Fout } from '../../schil/Weergaven.jsx';
 import { euro, datum } from '../../lib/formaat.js';
 import { OFFERTE_STATUS, OfferteBadge } from './dossier.jsx';
+import KlantLink from '../../components/KlantLink.jsx';
 
 // Overzicht van alle offertes (stap 5b). Een offerte opent in haar dossier.
 export default function OffertesLijst() {
@@ -15,7 +16,7 @@ export default function OffertesLijst() {
   const kolommen = [
     { kop: 'Offerte', cel: o => <span className="mono">{o.weergave}</span>, sorteer: o => `${o.nummer}-${String(o.versie).padStart(3, '0')}` },
     { kop: 'Dossier', cel: o => <><b>{o.titel}</b><div className="sub mono">{o.dossier_nummer}</div></>, sorteer: o => o.titel.toLowerCase() },
-    { kop: 'Klant', cel: o => o.klant || '—', sorteer: o => (o.klant || '').toLowerCase() },
+    { kop: 'Klant', cel: o => <KlantLink id={o.klant_id} naam={o.klant} terug="/dossiers/offertes" label="Offertes" />, sorteer: o => (o.klant || '').toLowerCase() },
     { kop: 'Verstuurd', cel: o => <span className="num">{o.verstuurd_op ? datum(o.verstuurd_op) : '—'}</span>, sorteer: o => o.verstuurd_op || '' },
     { kop: 'Geldig tot', cel: o => <span className="num">{datum(o.geldig_tot)}</span>, sorteer: o => o.geldig_tot || '' },
     { kop: 'Status', cel: o => <OfferteBadge status={o.status} />, sorteer: o => o.status },

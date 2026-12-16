@@ -31,7 +31,7 @@ function levering(db, id) {
 }
 
 r.get('/leveringen', metFouten((req, res) => {
-  res.json(getDb().prepare(`SELECT l.id, l.nummer, l.datum, l.dossier_id, d.nummer AS dossier_nummer, d.titel,
+  res.json(getDb().prepare(`SELECT l.id, l.nummer, l.datum, l.dossier_id, d.nummer AS dossier_nummer, d.titel, d.klant_id,
       CASE WHEN k.type = 'zakelijk' AND NULLIF(k.bedrijfsnaam,'') IS NOT NULL THEN k.bedrijfsnaam
         ELSE TRIM(COALESCE(k.voornaam,'') || ' ' || COALESCE(k.naam,'')) END AS klant,
       (SELECT COUNT(*) FROM levering_regels lr WHERE lr.levering_id = l.id) AS aantal_regels,

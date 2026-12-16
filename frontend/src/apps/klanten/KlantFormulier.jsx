@@ -18,8 +18,10 @@ export default function KlantFormulier() {
   const [params] = useSearchParams();
   // 10-12: vanuit een dossier geopend → terugknop naar dat dossier
   const terugPad = params.get('terug');
-  const terug = terugPad && /^\/dossiers\/\d+$/.test(terugPad)
-    ? { label: `Dossier ${params.get('terug_label') || ''}`.trim(), naar: terugPad } : { label: 'Klanten', naar: '/klanten' };
+  // 16-12: ook vanuit de lijsten (dossiers, offertes, leveringen, verkoop)
+  const terugLabel = params.get('terug_label') || '';
+  const terug = terugPad && /^\/(dossiers|verkoop)(\/[a-z0-9]+)?$/.test(terugPad)
+    ? { label: /^\/dossiers\/\d+$/.test(terugPad) ? `Dossier ${terugLabel}`.trim() : (terugLabel || 'Terug'), naar: terugPad } : { label: 'Klanten', naar: '/klanten' };
   const nieuw = id === 'nieuw';
   const { melding, bevestig, zetVuil, navigeer } = useOmgeving();
   const { data: klant, fout, herlaad } = useData(nieuw ? null : `/klanten/${id}`);

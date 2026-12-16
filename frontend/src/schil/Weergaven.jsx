@@ -104,11 +104,12 @@ export function Lijst({ kolommen, groepen, sleutel, onOpen, kaart, sortering, on
             {g.rijen.map(r => {
               const c = kaart(r);
               return (
-                <button type="button" key={sleutel(r)} className={`mcard${c.klasse ? ` ${c.klasse}` : ''}`} onClick={() => onOpen(r)}>
+                <div role="button" tabIndex={0} key={sleutel(r)} className={`mcard${c.klasse ? ` ${c.klasse}` : ''}`} onClick={() => onOpen(r)}
+                  onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen(r); } }}>
                   <span className="l1"><b>{c.titel}</b><span>{c.rechts}</span></span>
                   {c.regel && <span>{c.regel}</span>}
                   <span className="l1"><span className="sub">{c.onder}</span>{c.badge}</span>
-                </button>
+                </div>
               );
             })}
           </Fragment>
@@ -147,11 +148,13 @@ export function Kanban({ kolommen, sleutel, onOpen, kaart, leeg }) {
           {k.rijen.map(r => {
             const c = kaart(r);
             return (
-              <button type="button" key={sleutel(r)} className={`kkaart${c.klasse ? ` ${c.klasse}` : ''}`} onClick={() => onOpen(r)}>
+              // 16-12: div i.p.v. button, zodat er een link (klant) in kan
+              <div role="button" tabIndex={0} key={sleutel(r)} className={`kkaart${c.klasse ? ` ${c.klasse}` : ''}`} onClick={() => onOpen(r)}
+                onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen(r); } }}>
                 <span className="l1"><b>{c.titel}</b>{c.rechts}</span>
                 {c.regel && <span className="sub">{c.regel}</span>}
                 {c.badges && <span className="badges" style={{ marginTop: 0 }}>{c.badges}</span>}
-              </button>
+              </div>
             );
           })}
         </section>
