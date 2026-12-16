@@ -5,6 +5,7 @@ import { useOmgeving } from '../../schil/Omgeving.jsx';
 import { ControlePaneel, Chip, Lijst, Kanban, Laden, Fout } from '../../schil/Weergaven.jsx';
 import { euro, datum } from '../../lib/formaat.js';
 import { FASE, FASE_VOLGORDE, SOORT, FaseBadge, VOOR_AFREKENING } from './dossier.jsx';
+import KlantLink from '../../components/KlantLink.jsx';
 
 // 19-11/21-11: badge "ontwerp" (paars) bij ontwerpwerk; samen met printwerk
 // ook "print" (blauwgroen). Enkel ontwerp = digitaal: hele kaart/rij paars.
@@ -37,7 +38,7 @@ export default function DossiersLijst() {
   const kolommen = [
     { kop: 'Nummer', cel: d => <span className="mono">{d.nummer}</span>, sorteer: d => d.nummer },
     { kop: 'Titel', cel: d => <><b>{d.titel}</b> <SoortBadges d={d} /></>, sorteer: d => d.titel.toLowerCase() },
-    { kop: 'Klant', cel: d => d.klant || <span className="sub">{d.soort === 'klant' ? '—' : SOORT[d.soort]}</span>, sorteer: d => (d.klant || '').toLowerCase() },
+    { kop: 'Klant', cel: d => d.klant ? <KlantLink id={d.klant_id} naam={d.klant} terug="/dossiers" label="Dossiers" /> : <span className="sub">{d.soort === 'klant' ? '—' : SOORT[d.soort]}</span>, sorteer: d => (d.klant || '').toLowerCase() },
     { kop: 'Aangemaakt', cel: d => <span className="num">{datum(d.aangemaakt_op)}</span>, sorteer: d => d.aangemaakt_op },
     { kop: 'Fase', cel: d => <FaseBadge fase={d.fase} />, sorteer: d => FASE_VOLGORDE.indexOf(d.fase) },
     { kop: 'Totaal', klasse: 'r', cel: d => d.volledig ? <span className="num" title={d.bedrag_soort === 'kost' ? 'Voorraad: geschatte productiekost' : undefined}>{euro(d.totaal)}{d.bedrag_soort === 'kost' && <span className="sub"> kost</span>}</span> : <span className="badge b-warn">onvolledig</span>, sorteer: d => d.totaal ?? -1 },
@@ -71,7 +72,7 @@ export default function DossiersLijst() {
   const kaart = d => ({
     titel: d.titel,
     rechts: <span className="num">{d.volledig ? euro(d.totaal) : '—'}</span>,
-    regel: [d.nummer, d.klant || SOORT[d.soort]].filter(Boolean).join(' · '),
+    regel: <>{d.nummer} · {d.klant ? <KlantLink id={d.klant_id} naam={d.klant} terug="/dossiers" label="Dossiers" /> : SOORT[d.soort]}</>,
     klasse: d.digitaal ? 'ontwerp' : null,
     badges: <><SoortBadges d={d} />{!d.volledig && <span className="badge b-warn">onvolledig</span>}{['afgerekend', 'betaald', 'gratis'].includes(d.fase) && (d.lever_status === 'geen' || d.lever_status === 'deels') && <span className="badge b-warn">nog te leveren</span>}{['afgerekend', 'betaald', 'gratis'].includes(d.fase) && ['geen', 'gepland', 'productie'].includes(d.prod_status) && <span className="badge b-info">nog te printen</span>}{d.afgerekend_nummer && <span className="badge b-neutral">{/^kassabon\b/i.test(d.afgerekend_nummer) ? d.afgerekend_nummer : `${d.afgerekend_soort} ${d.afgerekend_nummer}`}</span>}</>,
   });

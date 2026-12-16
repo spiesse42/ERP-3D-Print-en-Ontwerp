@@ -55,7 +55,7 @@ const log = (db, dossierId, t) => logGebeurtenis(db, 'dossier', dossierId, 'stat
 // ── Offertes ────────────────────────────────────────────────────────────
 r.get('/offertes', metFouten((req, res) => {
   const db = getDb();
-  const rijen = db.prepare(`SELECT o.id, o.dossier_id, d.nummer AS dossier_nummer, d.titel, d.gearchiveerd,
+  const rijen = db.prepare(`SELECT o.id, o.dossier_id, d.nummer AS dossier_nummer, d.titel, d.gearchiveerd, d.klant_id,
       CASE WHEN k.type = 'zakelijk' AND NULLIF(k.bedrijfsnaam,'') IS NOT NULL THEN k.bedrijfsnaam
         ELSE TRIM(COALESCE(k.voornaam,'') || ' ' || COALESCE(k.naam,'')) END AS klant
     FROM offertes o JOIN dossiers d ON d.id = o.dossier_id LEFT JOIN klanten k ON k.id = d.klant_id ORDER BY o.id DESC`).all();

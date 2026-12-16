@@ -3,6 +3,7 @@ import { useData } from '../../schil/useData.js';
 import { useOmgeving } from '../../schil/Omgeving.jsx';
 import { ControlePaneel, Lijst, Laden, Fout } from '../../schil/Weergaven.jsx';
 import { datum, aantal } from '../../lib/formaat.js';
+import KlantLink from '../../components/KlantLink.jsx';
 
 // Overzicht van alle leveringen (stap 5c). Een levering opent in haar dossier.
 export default function LeveringenLijst() {
@@ -14,7 +15,7 @@ export default function LeveringenLijst() {
     { kop: 'Pakbon', cel: l => <span className="mono">{l.nummer}</span>, sorteer: l => l.nummer },
     { kop: 'Datum', cel: l => <span className="num">{datum(l.datum)}</span>, sorteer: l => `${l.datum}-${String(l.id).padStart(6, '0')}` },
     { kop: 'Dossier', cel: l => <><b>{l.titel}</b><div className="sub mono">{l.dossier_nummer}</div></>, sorteer: l => l.titel.toLowerCase() },
-    { kop: 'Klant', cel: l => l.klant || '—', sorteer: l => (l.klant || '').toLowerCase() },
+    { kop: 'Klant', cel: l => <KlantLink id={l.klant_id} naam={l.klant} terug="/dossiers/leveringen" label="Leveringen" />, sorteer: l => (l.klant || '').toLowerCase() },
     { kop: 'Stuks', klasse: 'r', cel: l => <span className="num">{aantal(l.aantal_stuks)}</span>, sorteer: l => l.aantal_stuks },
   ];
   const rijen = useMemo(() => {
