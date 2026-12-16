@@ -324,14 +324,14 @@ export function verkoopInhoud(db, v) {
 // factuur). Een dossier dat via een verkoop afgerekend werd, staat er niet
 // apart bij (het zit in die verkoop).
 export function overzicht(db) {
-  const verkopen = db.prepare(`SELECT v.id, v.nummer, v.datum, v.totaal AS bedrag, v.gemaild_op, v.klant_mail, v.geannuleerd_op, v.omschrijving AS titel, v.soort, v.betaald_op, v.vervaldatum,
+  const verkopen = db.prepare(`SELECT v.id, v.nummer, v.datum, v.totaal AS bedrag, v.gemaild_op, v.klant_mail, v.geannuleerd_op, v.omschrijving AS titel, v.soort, v.betaald_op, v.vervaldatum, v.klant_id,
       ${KLANTNAAM} AS klant, (SELECT COUNT(*) FROM verkoop_regels r WHERE r.verkoop_id = v.id) AS regels,
       (SELECT GROUP_CONCAT(d.nummer, ', ') FROM verkoop_regels r JOIN dossiers d ON d.id = r.dossier_id WHERE r.verkoop_id = v.id) AS dossiers
     FROM verkopen v LEFT JOIN klanten k ON k.id = v.klant_id`).all()
     .map(v => ({ ...v, bron: 'verkoop', erp: true, sleutel: `v${v.id}` }));
   const dossiers = db.prepare(`SELECT d.id, d.afgerekend_nummer AS nummer, d.afgerekend_op AS datum, d.afgerekend_bedrag AS bedrag, d.afgerekend_soort AS soort,
       d.afrekening_gemaild_op AS gemaild_op, d.afrekening_klant_mail AS klant_mail, d.afrekening_pdf_op, d.titel, d.nummer AS dossier_nummer, ${KLANTNAAM} AS klant,
-      d.betaald_op, d.afrekening_vervaldatum AS vervaldatum
+      d.betaald_op, d.afrekening_vervaldatum AS vervaldatum, d.klant_id
     FROM dossiers d LEFT JOIN klanten k ON k.id = d.klant_id WHERE d.afgerekend_op IS NOT NULL AND NOT ${VIA_VERKOOP('d')}`).all()
     .map(d => ({ ...d, bron: 'dossier', erp: !!d.afrekening_pdf_op, geannuleerd_op: null, sleutel: `d${d.id}` }));
   return [...verkopen, ...dossiers].sort((a, b) => (b.datum || '').localeCompare(a.datum || '') || String(b.nummer).localeCompare(String(a.nummer)));
