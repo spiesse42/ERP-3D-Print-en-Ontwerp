@@ -4,6 +4,8 @@ import { logGebeurtenis, beschrijfWijzigingen, wisHistoriek } from '../domein/hi
 import { zoekKlant } from '../domein/peppol.js';
 import { DomeinFout } from '../domein/hulp.js';
 import { leesKlantPrijzen, bewaarKlantPrijzen } from '../domein/klantprijzen.js';
+import { klantBestanden, koppelMap, koppelLink, ontkoppel } from '../domein/klantmap.js';
+import { driveIngesteld } from '../integraties/drive.js';
 
 const r = Router();
 
@@ -67,6 +69,24 @@ r.put('/:id/prijzen', (req, res) => {
     res.json(uit);
   } catch (e) { res.status(e instanceof DomeinFout ? e.status || 400 : 500).json({ error: e.message }); }
 });
+// 16-12: klantenmap op Google Drive (bestanden als links op de klantenfiche)
+const fout = (res, e) => res.status(e.status || (e instanceof DomeinFout ? 400 : 500)).json({ error: e.message });
+r.get('/:id/drive', async (req, res) => {
+  try { res.json(await klantBestanden(getDb(), req.params.id)); } catch (e) { fout(res, e); }
+});
+// body: { maak: true } = zoeken en anders aanmaken; { link } = bestaande map koppelen
+r.post('/:id/drive', async (req, res) => {
+  const db = getDb();
+  try {
+    const m = req.body?.link ? await koppelLink(db, req.params.id, req.body.link) : await koppelMap(db, req.params.id, { maak: !!req.body?.maak });
+    if (m) logGebeurtenis(db, 'klant', Number(req.params.id), 'gewijzigd', m.nieuw ? `Map "${m.naam}" aangemaakt op Google Drive` : `Gekoppeld aan map "${m.naam}" op Google Drive`);
+    res.json(await klantBestanden(db, req.params.id));
+  } catch (e) { fout(res, e); }
+});
+r.delete('/:id/drive', (req, res) => {
+  try { ontkoppel(getDb(), req.params.id); res.json({ ok: true }); } catch (e) { fout(res, e); }
+});
+
 r.get('/:id', (req, res) => {
   const klant = getDb().prepare(`SELECT k.*, (SELECT COUNT(*) FROM dossiers d WHERE d.klant_id = k.id) AS aantal_dossiers
     FROM klanten k WHERE k.id = ?`).get(req.params.id);
@@ -85,7 +105,15 @@ r.post('/', (req, res) => {
     return id;
   });
   try {
-    res.status(201).json({ id: maak() });
+    const id = maak();
+    res.status(201).json({ id });
+    // 16-12: map op Google Drive zoeken of aanmaken (op de achtergrond; mislukt het,
+    // dan kan het later vanuit de klantenfiche → Bestanden)
+    if (driveIngesteld()) {
+      koppelMap(db, id, { maak: true })
+        .then(m => { if (m) logGebeurtenis(db, 'klant', Number(id), 'gewijzigd', m.nieuw ? `Map "${m.naam}" aangemaakt op Google Drive` : `Gekoppeld aan map "${m.naam}" op Google Drive`); })
+        .catch(e => console.warn(`[drive] map voor klant ${id}: ${e.message}`));
+    }
   } catch (e) {
     res.status(500).json({ error: e.message });
   }

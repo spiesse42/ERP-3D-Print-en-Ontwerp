@@ -5,6 +5,7 @@ import { useData } from '../../schil/useData.js';
 import { useOmgeving } from '../../schil/Omgeving.jsx';
 import { ControlePaneel, FormKnoppen, SlimmeKnop, Veld, Tabs, Laden, Fout } from '../../schil/Weergaven.jsx';
 import Historiek from '../../schil/Historiek.jsx';
+import KlantBestanden from './KlantBestanden.jsx';
 import { klantNaam, peppolVoorstel, naarFormulier, LEGE_KLANT, LANDEN } from './klant.js';
 
 // Invoerveld op moduleniveau (niet genest), anders verliest het de focus
@@ -244,9 +245,9 @@ export default function KlantFormulier() {
               </Veld>
             </div>
           </div>
-          <Tabs tabs={[['notities', 'Notities'], ...(!nieuw ? [['prijzen', 'Prijsafspraken']] : []), ...(!nieuw && klant?.email ? [['mails', 'Mails']] : [])]} actief={tab} onKies={setTab} />
+          <Tabs tabs={[['notities', 'Notities'], ...(!nieuw ? [['prijzen', 'Prijsafspraken'], ['bestanden', 'Bestanden']] : []), ...(!nieuw && klant?.email ? [['mails', 'Mails']] : [])]} actief={tab} onKies={setTab} />
           <div className="tabpanel">
-            {tab === 'prijzen' && !nieuw ? <Prijsafspraken klantId={id} onBewaard={() => setVersie(v => v + 1)} /> : tab === 'mails' && !nieuw && klant?.email ? <KlantMails adres={klant.email} /> : <>
+            {tab === 'bestanden' && !nieuw ? <KlantBestanden klantId={id} /> : tab === 'prijzen' && !nieuw ? <Prijsafspraken klantId={id} onBewaard={() => setVersie(v => v + 1)} /> : tab === 'mails' && !nieuw && klant?.email ? <KlantMails adres={klant.email} /> : <>
               <label className="sr-only" htmlFor="k-notities">Notities</label>
               <textarea id="k-notities" className="inp" rows={4} value={form.notities || ''} onChange={e => zet('notities')(e.target.value)} placeholder="Vaste afspraken, voorkeuren, …" />
             </>}
