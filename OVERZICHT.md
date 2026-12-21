@@ -2,6 +2,14 @@
 
 Bijgehouden tijdens de ontwikkeling. Wat hier staat is (nog) niet gebouwd.
 
+## Nog af te werken (21-12-2026)
+
+- **Klantenmappen op Google Drive** (gebouwd 16-12, PR #114) — David moet de koppeling nog maken:
+  Apps Script volgens `tools/drive/LEESMIJ.md`, daarna add-on-opties `drive_script_url` en
+  `drive_sleutel`. Daarna samen testen met een proefklant: verschijnt de map in **klanten**
+  (Andere computers → 3D plezier) en op de pc? Nog niet getest: of Google een map mag aanmaken
+  onder "Andere computers"; zo niet → andere aanpak zoeken.
+
 ## Gebouwd: webshopbestellingen (07-10-2026)
 
 - Verkoop → **Webshop**: het ERP haalt de betaalde bestellingen zelf op uit Supabase (geen
