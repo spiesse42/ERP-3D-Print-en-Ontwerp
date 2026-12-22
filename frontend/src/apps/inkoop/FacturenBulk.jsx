@@ -4,12 +4,13 @@ import { useData } from '../../schil/useData.js';
 import { useOmgeving } from '../../schil/Omgeving.jsx';
 import { ControlePaneel, Chip, Laden, Fout } from '../../schil/Weergaven.jsx';
 import { euro } from '../../lib/formaat.js';
+import { kostSoortLabel } from './kostsoort.js';
 
 // 23-12: (oude) aankoopfacturen in bulk inlezen. Een hele map PDF's in één
 // keer; het ERP leest ze één voor één in de achtergrond (Gemini) en zet ze
 // per uitkomst klaar. Enkel wat aandacht vraagt, moet je nakijken.
 const UITKOMST = {
-  nieuw: ['b-info', 'Nieuw', 'Nog niet in het ERP: nakijken en inlezen (standaard zonder voorraad).'],
+  nieuw: ['b-info', 'Nieuw', 'Nog niet in het ERP: alles herkend → "Inboeken…" meteen; anders nakijken (standaard zonder voorraad).'],
   bij_bestelling: ['b-info', 'Bij een bestelling', 'Hoort bij een openstaande bestelling: nakijken en koppelen.'],
   aanwezig_verschil: ['b-warn', 'Al aanwezig, met verschillen', 'Staat al in het ERP maar wijkt af: nakijken, verschillen overnemen of laten.'],
   mogelijk_dubbel: ['b-warn', 'Mogelijk al aanwezig', 'Zelfde leverancier, datum en totaal als een aankoop zonder factuurnummer.'],
@@ -18,6 +19,19 @@ const UITKOMST = {
 };
 const groep = j => (j.status === 'wacht' || j.status === 'bezig' ? 'bezig' : j.status === 'fout' ? 'fout' : j.uitkomst || 'nieuw');
 const VOLGORDE = ['aanwezig_verschil', 'mogelijk_dubbel', 'nieuw', 'bij_bestelling', 'bestelbon', 'aanwezig_ok', 'fout', 'bezig'];
+
+// 23-12: alles herkend → meteen inboeken, zonder nakijkscherm
+function InboekKeuze({ j, s, doe }) {
+  const enkelKosten = s.kosten?.length && s.kosten.length === (s.regels || 0);
+  return (
+    <select className="inp klein" aria-label={`Inboeken: ${j.bestandsnaam}`} value="" style={{ width: 'auto', display: 'inline-block', marginRight: 4 }}
+      onChange={e => { const v = e.target.value; if (v) doe(`/inkoop/inlezen/wachtrij/${j.id}/inboeken`, v === 'met' ? 'Ingeboekt en in voorraad ontvangen.' : 'Ingeboekt (zonder voorraad).', { voorraad: v === 'met' }); }}>
+      <option value="">Inboeken…</option>
+      <option value="zonder">{enkelKosten ? 'Inboeken (enkel kosten)' : 'Inboeken zonder voorraad'}</option>
+      {!enkelKosten && <option value="met">Inboeken + in voorraad ontvangen</option>}
+    </select>
+  );
+}
 
 export default function FacturenBulk() {
   const { melding, bevestig, navigeer } = useOmgeving();
@@ -99,10 +113,13 @@ export default function FacturenBulk() {
                         : g === 'fout' ? <><span className="badge b-crit">niet gelukt</span><div className="sub">{j.fout}</div></>
                           : <><span className={`badge ${UITKOMST[g][0]}`} title={UITKOMST[g][2]}>{UITKOMST[g][1]}</span>
                             {s.aankoop && <div className="sub">{s.aankoop}{s.verschillen ? ` · ${s.verschillen} verschil${s.verschillen === 1 ? '' : 'len'}` : ''}{s.zonder_pdf ? ' · nog zonder PDF' : ''}</div>}
-                            {s.klopt === false && <div className="sub">regels ≠ totaal</div>}</>}
+                            {s.klopt === false && <div className="sub">regels ≠ totaal</div>}
+                            {!!s.kosten?.length && <div className="sub">{[...new Set(s.kosten)].map(kostSoortLabel).join(', ')}</div>}
+                            {g === 'nieuw' && !s.inboekbaar && <div className="sub">vraagt een keuze (nieuw artikel/filament)</div>}</>}
                     </td>
                     <td className="r" style={{ whiteSpace: 'nowrap' }}>
-                      {j.status === 'klaar' && <button type="button" className="btn klein primary" onClick={() => navigeer(`/inkoop/inlezen?wachtrij=${j.id}`)}>Nakijken</button>}
+                      {j.status === 'klaar' && s.inboekbaar && <InboekKeuze j={j} s={s} doe={doe} />}
+                      {j.status === 'klaar' && <button type="button" className={`btn klein${s.inboekbaar ? '' : ' primary'}`} onClick={() => navigeer(`/inkoop/inlezen?wachtrij=${j.id}`)}>Nakijken</button>}
                       {j.status === 'klaar' && g === 'aanwezig_ok' && <button type="button" className="btn klein" onClick={() => doe(`/inkoop/inlezen/wachtrij/${j.id}/afhandelen`, 'Afgehandeld.', { pdf: true })}>Afhandelen</button>}
                       {j.status === 'fout' && <button type="button" className="btn klein" onClick={() => doe(`/inkoop/inlezen/wachtrij/${j.id}/opnieuw`, 'Opnieuw in de wachtrij.')}>Opnieuw</button>}
                       {j.status !== 'bezig' && <button type="button" className="btn klein ghost" aria-label="Uit de lijst" title="Uit de lijst halen (niets inlezen)" onClick={async () => {

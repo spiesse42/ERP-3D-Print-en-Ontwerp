@@ -15,6 +15,7 @@
 // - ontvangen = partij + mutatie (domein/voorraad.js), plus: laatste prijs
 //   bij de leverancier en inkoopprijs van het artikel bijwerken
 
+import { raadKostSoort, geldigeKostSoort } from './kostsoort.js';
 import { DomeinFout, optioneelGetal, rond } from './hulp.js';
 import { volgendNummer } from './nummering.js';
 import { boekIn, laatstePrijs } from './voorraad.js';
@@ -33,6 +34,8 @@ export function afgeleideStatus(aankoop, regels) {
   const te = regels.filter(ontvangbaar);
   const ontvangen = te.reduce((s, r) => s + r.ontvangen, 0);
   if (te.length && te.every(r => r.ontvangen >= r.aantal - 1e-9)) return 'ontvangen';
+  // 23-12: enkel kosten (licentie, verzendlabel, investering): niets te ontvangen → afgesloten zodra besteld/ingeboekt
+  if (!te.length && regels.length && aankoop.besteld_op) return 'afgesloten';
   if (ontvangen > 1e-9) return 'deels';
   return aankoop.besteld_op ? 'besteld' : 'concept';
 }
@@ -144,6 +147,7 @@ export function leesRegelInvoer(r, i) {
     if (!regel.plaatshouder_kleur_id) throw new DomeinFout(`${n}: kies een kleur`);
   } else if (soort === 'kost') {
     if (!regel.omschrijving) throw new DomeinFout(`${n}: vul een omschrijving in (bv. Verzending)`);
+    regel.kost_soort = geldigeKostSoort(r.kost_soort) || raadKostSoort(regel.omschrijving);
   } else throw new DomeinFout(`${n}: onbekend soort regel`);
   const aantal = optioneelGetal(r.aantal);
   if (aantal === null || Number.isNaN(aantal) || aantal <= 0) throw new DomeinFout(`${n}: aantal moet groter zijn dan 0`);
@@ -154,14 +158,17 @@ export function leesRegelInvoer(r, i) {
   return regel;
 }
 
+// kostregel (geen artikel, geen plaatshouder): soort kost, anders NULL
+const kostSoortVan = r => (r.artikel_id || r.plaatshouder_materiaal_id ? null : geldigeKostSoort(r.kost_soort) || raadKostSoort(r.omschrijving));
+
 export function maakAankoop(db, kop, regels = [], bron = 'manueel') {
   const nummer = volgendNummer(db, 'AK');
   const aankoopId = db.prepare(`INSERT INTO aankopen (nummer, leverancier_id, datum, bron, extern_factuurnummer, extern_bestelnummer, notities)
     VALUES (?, ?, COALESCE(?, date('now')), ?, ?, ?, ?)`)
     .run(nummer, kop.leverancier_id, kop.datum, bron, kop.extern_factuurnummer, kop.extern_bestelnummer ?? null, kop.notities).lastInsertRowid;
-  const ins = db.prepare(`INSERT INTO aankoop_regels (aankoop_id, volgorde, artikel_id, plaatshouder_materiaal_id, plaatshouder_kleur_id, omschrijving, aantal, prijs_per_eenheid)
-    VALUES (?,?,?,?,?,?,?,?)`);
-  regels.forEach((r, i) => ins.run(aankoopId, i, r.artikel_id, r.plaatshouder_materiaal_id, r.plaatshouder_kleur_id, r.omschrijving, r.aantal, r.prijs_per_eenheid));
+  const ins = db.prepare(`INSERT INTO aankoop_regels (aankoop_id, volgorde, artikel_id, plaatshouder_materiaal_id, plaatshouder_kleur_id, omschrijving, aantal, prijs_per_eenheid, kost_soort)
+    VALUES (?,?,?,?,?,?,?,?,?)`);
+  regels.forEach((r, i) => ins.run(aankoopId, i, r.artikel_id, r.plaatshouder_materiaal_id, r.plaatshouder_kleur_id, r.omschrijving, r.aantal, r.prijs_per_eenheid, kostSoortVan(r)));
   logGebeurtenis(db, 'aankoop', aankoopId, 'aangemaakt', null);
   return { id: Number(aankoopId), nummer };
 }
@@ -213,12 +220,12 @@ export function bewaarAankoop(db, aankoopId, kop, regels) {
     }
     db.prepare('DELETE FROM aankoop_regels WHERE id = ?').run(o.id);
   }
-  const upd = db.prepare(`UPDATE aankoop_regels SET volgorde=?, artikel_id=?, plaatshouder_materiaal_id=?, plaatshouder_kleur_id=?, omschrijving=?, aantal=?, prijs_per_eenheid=? WHERE id=?`);
-  const ins = db.prepare(`INSERT INTO aankoop_regels (aankoop_id, volgorde, artikel_id, plaatshouder_materiaal_id, plaatshouder_kleur_id, omschrijving, aantal, prijs_per_eenheid)
-    VALUES (?,?,?,?,?,?,?,?)`);
+  const upd = db.prepare(`UPDATE aankoop_regels SET volgorde=?, artikel_id=?, plaatshouder_materiaal_id=?, plaatshouder_kleur_id=?, omschrijving=?, aantal=?, prijs_per_eenheid=?, kost_soort=? WHERE id=?`);
+  const ins = db.prepare(`INSERT INTO aankoop_regels (aankoop_id, volgorde, artikel_id, plaatshouder_materiaal_id, plaatshouder_kleur_id, omschrijving, aantal, prijs_per_eenheid, kost_soort)
+    VALUES (?,?,?,?,?,?,?,?,?)`);
   regels.forEach((r, i) => {
-    if (r.id != null) upd.run(i, r.artikel_id, r.plaatshouder_materiaal_id, r.plaatshouder_kleur_id, r.omschrijving, r.aantal, r.prijs_per_eenheid, r.id);
-    else ins.run(aankoopId, i, r.artikel_id, r.plaatshouder_materiaal_id, r.plaatshouder_kleur_id, r.omschrijving, r.aantal, r.prijs_per_eenheid);
+    if (r.id != null) upd.run(i, r.artikel_id, r.plaatshouder_materiaal_id, r.plaatshouder_kleur_id, r.omschrijving, r.aantal, r.prijs_per_eenheid, kostSoortVan(r), r.id);
+    else ins.run(aankoopId, i, r.artikel_id, r.plaatshouder_materiaal_id, r.plaatshouder_kleur_id, r.omschrijving, r.aantal, r.prijs_per_eenheid, kostSoortVan(r));
   });
 
   // Historiek: kop + samenvatting van de regels.
@@ -265,10 +272,13 @@ export function heropen(db, aankoopId) {
   } else if (a.status === 'besteld') {
     db.prepare('UPDATE aankopen SET besteld_op = NULL WHERE id = ?').run(aankoopId);
     logGebeurtenis(db, 'aankoop', aankoopId, 'status', 'Terug naar concept');
-  } else if (a.status === 'afgesloten') {
+  } else if (a.status === 'afgesloten' && a.zonder_voorraad) {
     // 23-12: historische factuur toch nog ontvangen (bv. per vergissing zonder voorraad ingelezen)
     db.prepare('UPDATE aankopen SET zonder_voorraad = 0 WHERE id = ?').run(aankoopId);
     logGebeurtenis(db, 'aankoop', aankoopId, 'status', 'Heropend: niet langer "zonder voorraad", kan ontvangen worden');
+  } else if (a.status === 'afgesloten') {
+    db.prepare('UPDATE aankopen SET besteld_op = NULL WHERE id = ?').run(aankoopId);
+    logGebeurtenis(db, 'aankoop', aankoopId, 'status', 'Terug naar concept');
   } else throw new DomeinFout('Enkel een geannuleerde, een bestelde (zonder ontvangst) of een zonder voorraad afgesloten aankoop kan heropend worden');
 }
 

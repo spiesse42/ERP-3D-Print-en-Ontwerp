@@ -5,6 +5,7 @@ import { useData } from '../../schil/useData.js';
 import { useOmgeving } from '../../schil/Omgeving.jsx';
 import { ControlePaneel, Veld, Fout } from '../../schil/Weergaven.jsx';
 import Icoon from '../../schil/Icoon.jsx';
+import { KOSTSOORTEN } from './kostsoort.js';
 import { euro, naarInvoer, uitInvoer } from '../../lib/formaat.js';
 
 // Factuur, bonnetje of BESTELBON inlezen (stap 3c; bestelbon 25-09):
@@ -176,7 +177,7 @@ export default function FactuurInlezen() {
           aankoop_regel_id: koppel && !overneemDoel && r.aankoop_regel_id ? Number(r.aankoop_regel_id) : null,
           soort: r.soort, artikel_id: r.artikel_id || null, nieuw_artikel: r.nieuw_artikel,
           filament: r.filament ? { ...r.filament, verkoopprijs_per_kg: uitInvoer(f.prijzenKg[sleutelGroep(r.filament)]) } : undefined,
-          omschrijving: r.omschrijving, productcode: r.productcode, aantal: uitInvoer(r.aantal), prijs_per_eenheid: uitInvoer(r.prijs_per_eenheid),
+          omschrijving: r.omschrijving, productcode: r.productcode, aantal: uitInvoer(r.aantal), prijs_per_eenheid: uitInvoer(r.prijs_per_eenheid), kost_soort: r.soort === 'kost' ? r.kost_soort : undefined,
         })),
       };
       const ak = await api.post(`/inkoop/inlezen/${lees.token}/bevestig`, body);
@@ -377,9 +378,12 @@ export default function FactuurInlezen() {
                             </div>
                           </div>
                         )}
-                        {r.soort === 'kost' && (
+                        {r.soort === 'kost' && (<>
                           <input className="inp" aria-label={`Omschrijving kost regel ${i + 1}`} value={r.omschrijving} onChange={e => zetRegel(i, { omschrijving: e.target.value })} />
-                        )}
+                          <select className="inp" aria-label={`Soort kost regel ${i + 1}`} value={r.kost_soort || 'overige'} onChange={e => zetRegel(i, { kost_soort: e.target.value })} title="Investering (printer, toestel) telt in Financiën apart, niet in de maandwinst">
+                            {KOSTSOORTEN.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                          </select>
+                        </>)}
                       </div>
                       <div className="getallen">
                         <input className="inp num" inputMode="decimal" aria-label={`Aantal regel ${i + 1}`} value={r.aantal} onChange={e => zetRegel(i, { aantal: e.target.value })} />

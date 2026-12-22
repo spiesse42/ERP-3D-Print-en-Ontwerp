@@ -99,7 +99,7 @@ test('W4. marges: echte kost uit de printopdrachten, arbeid apart, onvolledig zo
   const csv = await vraag('GET', `/financien/csv/marges?jaar=${J}`);
   assert.ok(csv.tekst.startsWith('"Dossier";"Titel"'));
   assert.ok(csv.tekst.includes(';100;7;2;93;91;93'));
-  assert.ok((await vraag('GET', `/financien/csv/overzicht?jaar=${J}`)).tekst.includes(`"${J}-03";140;1;1;40;45;-5`));
+  assert.ok((await vraag('GET', `/financien/csv/overzicht?jaar=${J}`)).tekst.includes(`"${J}-03";140;1;1;40;45;0;45;0;-5`));
 });
 
 test('W5. statistieken: runs per maand en per printer, energie, omzet', async () => {

@@ -51,7 +51,7 @@ function stuurCsv(res, naam, koppen, rijen) {
 r.get('/csv/overzicht', metFouten((req, res) => {
   const o = jaarOverzicht(getDb(), jaarVan(req));
   stuurCsv(res, `financien-${o.jaar}.csv`, [['maand', 'Maand'], ['omzet', 'Omzet (afgerekend)'], ['facturen', 'Facturen'], ['bonnetjes', 'Bonnetjes'],
-    ['ontvangen', 'Ontvangen'], ['aankopen', 'Aankopen'], ['saldo', 'Saldo']], o.maanden);
+    ['ontvangen', 'Ontvangen'], ['aankopen', 'Aankopen (zonder investeringen)'], ['materiaal', 'Waarvan materiaal & voorraad'], ['kosten', 'Waarvan kosten'], ['investeringen', 'Investeringen'], ['saldo', 'Saldo']], o.maanden);
 }));
 // Onvolledige productiekosten opnieuw berekenen (na het aanvullen van
 // inkoopprijzen, tarieven of kWh).

@@ -11,6 +11,7 @@ import Icoon from '../../schil/Icoon.jsx';
 import KeuzeMetToevoegen from '../../components/KeuzeMetToevoegen.jsx';
 import { euro, aantal, datum, naarInvoer, uitInvoer, vandaag } from '../../lib/formaat.js';
 import { STAPPEN, STAP_INDEX, AankoopStatus } from './aankoop.jsx';
+import { KOSTSOORTEN } from './kostsoort.js';
 import OntvangDialoog from './OntvangDialoog.jsx';
 
 let volgnr = 0;
@@ -24,7 +25,7 @@ function naarFormulier(a) {
     regels: a.regels.map(r => ({
       sleutel: `r${r.id}`, id: r.id, soort: r.soort, artikel_id: s(r.artikel_id),
       plaatshouder_materiaal_id: s(r.plaatshouder_materiaal_id), plaatshouder_kleur_id: s(r.plaatshouder_kleur_id),
-      omschrijving: r.omschrijving || '', aantal: naarInvoer(r.aantal), prijs_per_eenheid: naarInvoer(r.prijs_per_eenheid),
+      omschrijving: r.omschrijving || '', aantal: naarInvoer(r.aantal), prijs_per_eenheid: naarInvoer(r.prijs_per_eenheid), kost_soort: r.kost_soort || '',
     })),
   };
 }
@@ -223,9 +224,13 @@ export default function AankoopFormulier() {
                                     </select>
                                   </div>
                                 ))}
-                                {r.soort === 'kost' && (
+                                {r.soort === 'kost' && (<>
                                   <input className="inp" aria-label="Omschrijving" disabled={alleenLezen} placeholder="bv. Verzending" value={r.omschrijving} onChange={e => zetRegel(i, 'omschrijving')(e.target.value)} />
-                                )}
+                                  <select className="inp" aria-label="Soort kost" disabled={alleenLezen} value={r.kost_soort || ''} onChange={e => zetRegel(i, 'kost_soort')(e.target.value)} title="Investering (printer, toestel) telt in Financiën apart, niet in de maandwinst">
+                                    <option value="">Soort: raden uit de omschrijving</option>
+                                    {KOSTSOORTEN.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                                  </select>
+                                </>)}
                               </td>
                               <td className="r"><input className="inp num" aria-label="Aantal" inputMode="decimal" style={{ width: 70 }} disabled={alleenLezen} value={r.aantal} onChange={e => zetRegel(i, 'aantal')(e.target.value)} />{art && <div className="sub">{art.eenheid}</div>}</td>
                               <td className="r"><input className="inp num" aria-label="Prijs per eenheid" inputMode="decimal" style={{ width: 80 }} disabled={vast} value={r.prijs_per_eenheid} onChange={e => zetRegel(i, 'prijs_per_eenheid')(e.target.value)} /></td>

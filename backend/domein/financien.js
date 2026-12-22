@@ -9,6 +9,7 @@
 // - ontvangen  = dezelfde bedragen op de betaaldatum (kasstelsel)
 // - aankopen   = bestelde/ontvangen, niet-geannuleerde aankopen (incl. btw,
 //                incl. kostregels zoals verzending), op de documentdatum
+// - 23-12: aankopen ZONDER investeringen (printer, toestel); die staan apart
 // - winst      = omzet − aankopen. Kosten die enkel in Accountable staan
 //                (abonnementen, …) ontbreken hier: enkel een richtwaarde.
 // Drempels (instelbaar, Instellingen → Bedrijfsgegevens): btw-vrijstelling
@@ -33,7 +34,12 @@ function instelling(db, sleutel) {
 }
 const getal = w => { const n = parseFloat(String(w ?? '').replace(',', '.')); return Number.isFinite(n) ? n : null; };
 
-const AANKOOP_BEDRAG = `(SELECT COALESCE(SUM(r.aantal * COALESCE(r.prijs_per_eenheid, 0)), 0) FROM aankoop_regels r WHERE r.aankoop_id = a.id)`;
+const AANKOOP_BEDRAG = `(SELECT COALESCE(SUM(r.aantal * COALESCE(r.prijs_per_eenheid, 0)), 0) FROM aankoop_regels r WHERE r.aankoop_id = a.id AND COALESCE(r.kost_soort, '') <> 'investering')`;
+// 23-12: aankopen opgesplitst: materiaal & voorraad (artikel/plaatshouder), kosten, investeringen
+const AANKOOP_DEEL = waar => `(SELECT COALESCE(SUM(r.aantal * COALESCE(r.prijs_per_eenheid, 0)), 0) FROM aankoop_regels r WHERE r.aankoop_id = a.id AND ${waar})`;
+const MATERIAAL = AANKOOP_DEEL('(r.artikel_id IS NOT NULL OR r.plaatshouder_materiaal_id IS NOT NULL)');
+const KOSTEN = AANKOOP_DEEL("r.artikel_id IS NULL AND r.plaatshouder_materiaal_id IS NULL AND COALESCE(r.kost_soort, '') <> 'investering'");
+const INVESTERING = AANKOOP_DEEL("r.kost_soort = 'investering'");
 
 export function beschikbareJaren(db) {
   const jaren = new Set([new Date().getFullYear()]);
@@ -63,7 +69,7 @@ export function drempels(db, jaar, { omzet, winst }) {
 
 export function jaarOverzicht(db, jaar) {
   const j = String(jaar);
-  const maanden = Array.from({ length: 12 }, (_, i) => ({ maand: `${j}-${String(i + 1).padStart(2, '0')}`, omzet: 0, facturen: 0, bonnetjes: 0, ontvangen: 0, aankopen: 0 }));
+  const maanden = Array.from({ length: 12 }, (_, i) => ({ maand: `${j}-${String(i + 1).padStart(2, '0')}`, omzet: 0, facturen: 0, bonnetjes: 0, ontvangen: 0, aankopen: 0, materiaal: 0, kosten: 0, investeringen: 0 }));
   const zet = (maand, k, v) => { const m = maanden.find(x => x.maand === maand); if (m) m[k] += v || 0; };
   for (const r of db.prepare(`SELECT substr(afgerekend_op, 1, 7) maand, afgerekend_soort asoort, COUNT(*) n, SUM(afgerekend_bedrag) b FROM dossiers
     WHERE afgerekend_op IS NOT NULL AND substr(afgerekend_op, 1, 4) = ? AND NOT ${VIA_VERKOOP('dossiers')} GROUP BY maand, afgerekend_soort`).all(j)) {
@@ -80,11 +86,15 @@ export function jaarOverzicht(db, jaar) {
     WHERE geannuleerd_op IS NULL AND betaald_op IS NOT NULL AND substr(betaald_op, 1, 4) = ? GROUP BY maand`).all(j)) zet(r.maand, 'ontvangen', r.b);
   for (const r of db.prepare(`SELECT substr(betaald_op, 1, 7) maand, SUM(afgerekend_bedrag) b FROM dossiers
     WHERE betaald_op IS NOT NULL AND afgerekend_op IS NOT NULL AND substr(betaald_op, 1, 4) = ? AND NOT ${VIA_VERKOOP('dossiers')} GROUP BY maand`).all(j)) zet(r.maand, 'ontvangen', r.b);
-  for (const r of db.prepare(`SELECT substr(a.datum, 1, 7) maand, SUM(${AANKOOP_BEDRAG}) b FROM aankopen a
-    WHERE a.besteld_op IS NOT NULL AND a.geannuleerd_op IS NULL AND substr(a.datum, 1, 4) = ? GROUP BY maand`).all(j)) zet(r.maand, 'aankopen', r.b);
-  const rijen = maanden.map(m => ({ ...m, omzet: r2(m.omzet), ontvangen: r2(m.ontvangen), aankopen: r2(m.aankopen), saldo: r2(m.ontvangen - m.aankopen) }));
+  for (const r of db.prepare(`SELECT substr(a.datum, 1, 7) maand, SUM(${AANKOOP_BEDRAG}) b, SUM(${MATERIAAL}) m, SUM(${KOSTEN}) k, SUM(${INVESTERING}) i FROM aankopen a
+    WHERE a.besteld_op IS NOT NULL AND a.geannuleerd_op IS NULL AND substr(a.datum, 1, 4) = ? GROUP BY maand`).all(j)) {
+    zet(r.maand, 'aankopen', r.b); zet(r.maand, 'materiaal', r.m); zet(r.maand, 'kosten', r.k); zet(r.maand, 'investeringen', r.i);
+  }
+  // saldo = wat binnenkwam − alles wat buitenging (ook investeringen); winst zonder investeringen
+  const rijen = maanden.map(m => ({ ...m, omzet: r2(m.omzet), ontvangen: r2(m.ontvangen), aankopen: r2(m.aankopen), materiaal: r2(m.materiaal), kosten: r2(m.kosten),
+    investeringen: r2(m.investeringen), saldo: r2(m.ontvangen - m.aankopen - m.investeringen) }));
   const som = k => r2(rijen.reduce((t, m) => t + m[k], 0));
-  const totaal = { omzet: som('omzet'), ontvangen: som('ontvangen'), aankopen: som('aankopen'), saldo: som('saldo'), facturen: som('facturen'), bonnetjes: som('bonnetjes') };
+  const totaal = { omzet: som('omzet'), ontvangen: som('ontvangen'), aankopen: som('aankopen'), materiaal: som('materiaal'), kosten: som('kosten'), investeringen: som('investeringen'), saldo: som('saldo'), facturen: som('facturen'), bonnetjes: som('bonnetjes') };
   const winst = r2(totaal.omzet - totaal.aankopen);
   // gratis geleverd (25-09): geen omzet; aantal, waarde en echte kost apart
   const gr = marges(db, jaar).rijen.filter(x => x.afgerekend_soort === 'gratis');

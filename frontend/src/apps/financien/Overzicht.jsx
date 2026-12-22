@@ -46,8 +46,9 @@ export default function Overzicht() {
           <div className="kpis">
             <div className="kpi"><div className="l">Omzet (afgerekend)</div><div className="w">{euro(o.totaal.omzet)}</div><div className="s">{aantal(o.totaal.facturen)} factu{o.totaal.facturen === 1 ? 'ur' : 'ren'} · {aantal(o.totaal.bonnetjes)} bonnetje{o.totaal.bonnetjes === 1 ? '' : 's'}</div></div>
             <div className="kpi"><div className="l">Ontvangen</div><div className="w">{euro(o.totaal.ontvangen)}</div><div className="s">op de betaaldatum</div></div>
-            <div className="kpi"><div className="l">Aankopen</div><div className="w">{euro(o.totaal.aankopen)}</div><div className="s">incl. btw, bestelde/ontvangen aankopen</div></div>
-            <div className="kpi"><div className="l">Winst (richtwaarde)</div><div className="w">{euro(o.totaal.winst)}</div><div className="s">omzet − aankopen</div></div>
+            <div className="kpi"><div className="l">Aankopen</div><div className="w">{euro(o.totaal.aankopen)}</div><div className="s">incl. btw · materiaal & voorraad {euro(o.totaal.materiaal)} · kosten {euro(o.totaal.kosten)}</div></div>
+            <div className="kpi"><div className="l">Winst (richtwaarde)</div><div className="w">{euro(o.totaal.winst)}</div><div className="s">omzet − aankopen (zonder investeringen)</div></div>
+            {o.totaal.investeringen > 0 && <div className="kpi"><div className="l">Investeringen</div><div className="w">{euro(o.totaal.investeringen)}</div><div className="s">printers, toestellen: apart, niet in de winst (afschrijving: zie Accountable)</div></div>}
             {o.gratis?.aantal > 0 && (
               <div className="kpi"><div className="l">Gratis geleverd</div><div className="w">{euro(o.gratis.kost)}</div>
                 <div className="s">kost{o.gratis.onvolledig ? ' (onvolledig)' : ''} · {aantal(o.gratis.aantal)} dossier{o.gratis.aantal === 1 ? '' : 's'} · waarde {euro(o.gratis.waarde)} · <Link naar="/financien/marges">details</Link></div></div>
@@ -69,14 +70,14 @@ export default function Overzicht() {
           <div className="panel"><h3>Per maand</h3>
             <div className="pbody scroll-x">
               <table className="mini">
-                <thead><tr><th>Maand</th><th className="r">Omzet</th><th className="r">Facturen</th><th className="r">Bonnetjes</th><th className="r">Ontvangen</th><th className="r">Aankopen</th><th className="r">Saldo</th></tr></thead>
+                <thead><tr><th>Maand</th><th className="r">Omzet</th><th className="r">Facturen</th><th className="r">Bonnetjes</th><th className="r">Ontvangen</th><th className="r">Aankopen</th>{o.totaal.investeringen > 0 && <th className="r">Investeringen</th>}<th className="r">Saldo</th></tr></thead>
                 <tbody>
                   {o.maanden.map(m => (
                     <tr key={m.maand}><td>{maandNaam(m.maand)}</td><td className="r num">{euro(m.omzet)}</td><td className="r num">{m.facturen || ''}</td><td className="r num">{m.bonnetjes || ''}</td>
-                      <td className="r num">{euro(m.ontvangen)}</td><td className="r num">{euro(m.aankopen)}</td><td className={`r num${m.saldo < 0 ? ' neg' : ''}`}>{euro(m.saldo)}</td></tr>
+                      <td className="r num">{euro(m.ontvangen)}</td><td className="r num">{euro(m.aankopen)}</td>{o.totaal.investeringen > 0 && <td className="r num">{m.investeringen ? euro(m.investeringen) : ''}</td>}<td className={`r num${m.saldo < 0 ? ' neg' : ''}`}>{euro(m.saldo)}</td></tr>
                   ))}
                   <tr><td><b>Totaal</b></td><td className="r num"><b>{euro(o.totaal.omzet)}</b></td><td className="r num">{o.totaal.facturen}</td><td className="r num">{o.totaal.bonnetjes}</td>
-                    <td className="r num"><b>{euro(o.totaal.ontvangen)}</b></td><td className="r num"><b>{euro(o.totaal.aankopen)}</b></td><td className="r num"><b>{euro(o.totaal.saldo)}</b></td></tr>
+                    <td className="r num"><b>{euro(o.totaal.ontvangen)}</b></td><td className="r num"><b>{euro(o.totaal.aankopen)}</b></td>{o.totaal.investeringen > 0 && <td className="r num"><b>{euro(o.totaal.investeringen)}</b></td>}<td className="r num"><b>{euro(o.totaal.saldo)}</b></td></tr>
                 </tbody>
               </table>
             </div>
