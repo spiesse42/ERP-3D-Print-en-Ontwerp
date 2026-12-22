@@ -1,0 +1,98 @@
+// 23-12: oude aankoopfacturen opnieuw inlezen — zonder voorraad, vergelijken
+// met wat al bestaat (verschillen overnemen) en de wachtrij (meerdere tegelijk).
+process.env.NODE_ENV = 'test';
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { initDb, sluitDb, getDb } from '../db/index.js';
+import { maakApp } from '../app.js';
+import { vervangLezer } from '../integraties/gemini.js';
+import { wachtrijKlaar } from '../routes/inlezen.js';
+import { AC_PRODUCTS } from './fixtures/gemini-antwoorden.js';
+
+let server, basis;
+before(async () => {
+  initDb(':memory:');
+  server = maakApp().listen(0);
+  await new Promise(r => server.once('listening', r));
+  basis = `http://127.0.0.1:${server.address().port}/api`;
+});
+after(() => { vervangLezer(null); server.close(); sluitDb(); });
+async function vraag(methode, pad, body) {
+  const res = await fetch(basis + pad, { method: methode, headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined, body: body !== undefined ? JSON.stringify(body) : undefined });
+  let data = null; try { data = await res.json(); } catch { /* leeg */ }
+  return { status: res.status, data };
+}
+const ok = (r, s = 200) => { assert.equal(r.status, s, JSON.stringify(r.data)); return r.data; };
+async function lees(antwoord) {
+  vervangLezer(async () => structuredClone(antwoord));
+  const fd = new FormData();
+  fd.append('bestand', new Blob(['%PDF-1.4 nep'], { type: 'application/pdf' }), 'f.pdf');
+  const res = await fetch(`${basis}/inkoop/inlezen`, { method: 'POST', body: fd });
+  return await res.json();
+}
+const alsBody = (v, extra = {}) => ({
+  leverancier: v.leverancier.id ? { id: v.leverancier.id } : v.leverancier, factuurnummer: v.factuurnummer, datum: v.datum,
+  regels: v.regels.map(r => ({ soort: r.soort, artikel_id: r.artikel_id, nieuw_artikel: r.nieuw_artikel, filament: r.filament ? { ...r.filament, verkoopprijs_per_kg: 25 } : undefined,
+    omschrijving: r.omschrijving, productcode: r.productcode, aantal: r.aantal, prijs_per_eenheid: r.prijs_per_eenheid })), ...extra,
+});
+const voorraad = () => getDb().prepare('SELECT COALESCE(SUM(aantal_resterend),0) n FROM voorraad_partijen').get().n;
+
+let akId;
+const anders = structuredClone(AC_PRODUCTS);
+test('F1. zonder voorraad: aankoop afgesloten, geen voorraad, niet "besteld"', async () => {
+  const r = await lees(AC_PRODUCTS);
+  const v0 = voorraad();
+  const ak = ok(await vraag('POST', `/inkoop/inlezen/${r.token}/bevestig`, alsBody(r.voorstel, { zonder_voorraad: true })), 201);
+  akId = ak.id;
+  const a = ok(await vraag('GET', `/inkoop/aankopen/${ak.id}`));
+  assert.equal(a.status, 'afgesloten');
+  assert.ok(a.regels.every(x => x.openstaand === 0));
+  assert.equal(voorraad(), v0, 'geen voorraad bijgeboekt');
+  const arts = ok(await vraag('GET', '/voorraad/artikelen'));
+  assert.ok(arts.every(x => !x.besteld), 'niets als besteld geteld');
+  assert.equal((await vraag('POST', `/inkoop/aankopen/${ak.id}/ontvangen`, { lijnen: [] })).status, 400, 'niets te ontvangen');
+});
+
+test('F2. dezelfde factuur opnieuw: vergelijking; met een andere prijs → verschil overnemen', async () => {
+  const zelfde = await lees(AC_PRODUCTS);
+  assert.equal(zelfde.voorstel.vergelijking.klopt, true, JSON.stringify(zelfde.voorstel.vergelijking));
+  anders.regels[0].prijs_per_eenheid = Number(anders.regels[0].prijs_per_eenheid) + 1;
+  anders.totaal_incl_btw = Number(anders.totaal_incl_btw) + Number(anders.regels[0].aantal || 1);
+  const r = await lees(anders);
+  const v = r.voorstel.vergelijking;
+  assert.equal(v.klopt, false);
+  assert.ok(v.verschillen.some(x => x.soort === 'prijs'), JSON.stringify(v.verschillen));
+  const ak = ok(await vraag('POST', `/inkoop/inlezen/${r.token}/bevestig`, alsBody(r.voorstel, { aankoop_id: v.aankoop.id, overnemen: true, zonder_voorraad: true })), 201);
+  assert.equal(ak.id, akId);
+  const na = await lees(anders);
+  assert.equal(na.voorstel.vergelijking.klopt, true, JSON.stringify(na.voorstel.vergelijking.verschillen));
+  assert.equal(getDb().prepare(`SELECT COUNT(*) n FROM bijlagen WHERE entiteit = 'aankoop' AND entiteit_id = ?`).get(akId).n, 1, 'geen tweede PDF');
+});
+
+test('F3. wachtrij: meerdere bestanden, in de achtergrond gelezen, uitkomst per factuur', async () => {
+  const nieuw = structuredClone(anders); nieuw.factuurnummer = 'NIEUW-1';
+  let n = 0;
+  vervangLezer(async () => { n += 1; if (n === 3) throw new Error('onleesbaar'); return structuredClone(n === 1 ? anders : nieuw); });
+  const fd = new FormData();
+  for (const x of ['a.pdf', 'b.pdf', 'c.pdf']) fd.append('bestanden', new Blob(['%PDF-1.4 nep'], { type: 'application/pdf' }), x);
+  const res = await fetch(`${basis}/inkoop/inlezen/wachtrij`, { method: 'POST', body: fd });
+  assert.equal(res.status, 201);
+  await wachtrijKlaar();
+  const l = ok(await vraag('GET', '/inkoop/inlezen/wachtrij')).lijst;
+  const per = Object.fromEntries(l.map(j => [j.bestandsnaam, j]));
+  assert.equal(per['a.pdf'].uitkomst, 'aanwezig_ok');
+  assert.equal(per['b.pdf'].uitkomst, 'nieuw');
+  assert.equal(per['c.pdf'].status, 'fout');
+  // nieuw → nakijken en bevestigen (zonder voorraad) → afgehandeld
+  const r = ok(await vraag('GET', `/inkoop/inlezen/wachtrij/${per['b.pdf'].id}`));
+  ok(await vraag('POST', `/inkoop/inlezen/${r.token}/bevestig`, alsBody(r.voorstel, { zonder_voorraad: true })), 201);
+  // al aanwezig → afhandelen
+  ok(await vraag('POST', `/inkoop/inlezen/wachtrij/${per['a.pdf'].id}/afhandelen`, { pdf: true }));
+  const open = ok(await vraag('GET', '/inkoop/inlezen/wachtrij')).lijst;
+  assert.deepEqual(open.map(j => j.bestandsnaam), ['c.pdf']);
+  // opnieuw proberen
+  vervangLezer(async () => structuredClone(nieuw));
+  ok(await vraag('POST', `/inkoop/inlezen/wachtrij/${per['c.pdf'].id}/opnieuw`));
+  await wachtrijKlaar();
+  assert.equal(ok(await vraag('GET', '/inkoop/inlezen/wachtrij')).lijst[0].uitkomst, 'aanwezig_ok');
+});

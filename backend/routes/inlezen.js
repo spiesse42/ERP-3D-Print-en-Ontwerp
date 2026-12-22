@@ -33,11 +33,154 @@ function leesMeta(token) {
 function ruimOp() {
   try {
     const grens = Date.now() - 24 * 3600 * 1000;
+    // 23-12: bestanden in de inleeswachtrij blijven tot ze afgehandeld zijn
+    const bewaar = new Set(getDb().prepare(`SELECT token FROM inlees_wachtrij WHERE status <> 'afgehandeld'`).all().map(x => x.token));
     for (const f of fs.readdirSync(tmpMap())) {
       const p = path.join(tmpMap(), f);
+      if (bewaar.has(f.split('.')[0])) continue;
       if (fs.statSync(p).mtimeMs < grens) fs.unlinkSync(p);
     }
   } catch { /* map bestaat nog niet */ }
+}
+
+// 23-12: één bestand lezen (PDF/foto via Gemini, UBL zonder) → zelfde antwoord als POST /
+async function leesBestand(db, token, { buffer, mimetype, bestandsnaam, ext }) {
+  if (ext === '.xml' || /xml/i.test(mimetype)) {
+    if (!isUbl(buffer)) throw new DomeinFout('Dit XML-bestand is geen UBL-factuur.');
+    const u = leesUbl(buffer, catalogusVoorInstructie(db));
+    if (u.creditnota) throw new DomeinFout('Dit is een creditnota: wordt niet ingelezen.');
+    if (u.pdf) {
+      fs.writeFileSync(path.join(tmpMap(), `${token}.pdf`), u.pdf.data);
+      fs.writeFileSync(path.join(tmpMap(), `${token}.json`), JSON.stringify({ bestandsnaam: String(u.pdf.bestandsnaam).slice(0, 200), mimetype: 'application/pdf', ext: '.pdf', grootte: u.pdf.data.length, bron: 'ubl' }));
+    } else {
+      const m = JSON.parse(fs.readFileSync(path.join(tmpMap(), `${token}.json`), 'utf8'));
+      fs.writeFileSync(path.join(tmpMap(), `${token}.json`), JSON.stringify({ ...m, bron: 'ubl' }));
+    }
+    return { token, bestandsnaam, mimetype, model: null, bron: 'ubl', hoofdmodel: GEMINI_MODEL(), voorstel: koppel(db, u.gelezen) };
+  }
+  const g = await leesFactuurMetGemini({ buffer, mimetype, bestandsnaam, instructie: maakInstructie(catalogusVoorInstructie(db)) });
+  return { token, bestandsnaam, mimetype, model: g?._model ?? null, hoofdmodel: GEMINI_MODEL(), controle: g?._controle ?? null, voorstel: koppel(db, g) };
+}
+// uitkomst voor het overzicht van de wachtrij
+export function uitkomstVan(v) {
+  if (v.documentsoort === 'bestelbon') return v.dubbel ? 'aanwezig_ok' : 'bestelbon';
+  if (v.vergelijking) return v.vergelijking.klopt ? 'aanwezig_ok' : 'aanwezig_verschil';
+  if (v.mogelijk_dubbel) return 'mogelijk_dubbel';
+  if (v.bestelling) return 'bij_bestelling';
+  return 'nieuw';
+}
+const samenvatting = (v, bestandsnaam) => ({ bestandsnaam, leverancier: v.leverancier?.naam || null, factuurnummer: v.factuurnummer || null, datum: v.datum || null,
+  totaal: v.totaal_factuur ?? null, regels: v.regels?.length || 0, klopt: v.klopt, aankoop: v.vergelijking?.aankoop?.nummer || v.mogelijk_dubbel?.nummer || v.bestelling?.nummer || null,
+  verschillen: v.vergelijking?.verschillen?.length ?? v.mogelijk_dubbel?.vergelijking?.verschillen?.length ?? null, zonder_pdf: !!(v.vergelijking?.zonder_pdf) });
+
+// ── wachtrij: meerdere facturen tegelijk, één voor één gelezen ──────────
+let werker = null;
+export function startWachtrij() {
+  if (werker) return;
+  const db = getDb();
+  db.prepare(`UPDATE inlees_wachtrij SET status = 'wacht' WHERE status = 'bezig'`).run();   // onderbroken (herstart)
+  // .finally loopt altijd ná de toewijzing (ook als er niets te doen is)
+  werker = verwerkWachtrij(db).finally(() => { werker = null; });
+}
+async function verwerkWachtrij(db) {
+  {
+    {
+      for (;;) {
+        const job = db.prepare(`SELECT * FROM inlees_wachtrij WHERE status = 'wacht' ORDER BY id LIMIT 1`).get();
+        if (!job) break;
+        db.prepare(`UPDATE inlees_wachtrij SET status = 'bezig' WHERE id = ?`).run(job.id);
+        try {
+          const m = leesMeta(job.token);
+          if (!m) throw new Error('Het bestand is niet meer gevonden.');
+          const buffer = fs.readFileSync(path.join(tmpMap(), `${job.token}${m.ext}`));
+          const res = await leesBestand(db, job.token, { buffer, mimetype: m.mimetype, bestandsnaam: m.bestandsnaam, ext: m.ext });
+          fs.writeFileSync(path.join(tmpMap(), `${job.token}.res.json`), JSON.stringify(res));
+          db.prepare(`UPDATE inlees_wachtrij SET status = 'klaar', uitkomst = ?, samenvatting = ?, fout = NULL, gelezen_op = datetime('now') WHERE id = ?`)
+            .run(uitkomstVan(res.voorstel), JSON.stringify(samenvatting(res.voorstel, job.bestandsnaam)), job.id);
+        } catch (e) {
+          db.prepare(`UPDATE inlees_wachtrij SET status = 'fout', fout = ?, gelezen_op = datetime('now') WHERE id = ?`).run(String(e.message || e).slice(0, 500), job.id);
+        }
+        if (process.env.NODE_ENV !== 'test') await new Promise(r => setTimeout(r, 1500));   // Gemini niet overstelpen
+      }
+    }
+  }
+}
+export const wachtrijKlaar = async () => { while (werker) await werker; };
+
+const uploadVeel = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 100 }, fileFilter: (req, f, cb) => cb(null, !!TYPES[f.mimetype] || XML(f)) });
+r.post('/wachtrij', (req, res) => {
+  uploadVeel.array('bestanden', 100)(req, res, (fout) => {
+    if (fout) return res.status(400).json({ error: fout.code === 'LIMIT_FILE_SIZE' ? 'Een bestand is groter dan 20 MB' : fout.code === 'LIMIT_FILE_COUNT' ? 'Maximum 100 bestanden per keer' : fout.message });
+    const lijst = req.files || [];
+    if (!lijst.length) return res.status(400).json({ error: 'Kies PDF\'s, foto\'s of UBL-bestanden (.xml)' });
+    ruimOp();
+    const db = getDb();
+    fs.mkdirSync(tmpMap(), { recursive: true });
+    const ins = db.prepare('INSERT INTO inlees_wachtrij (token, bestandsnaam) VALUES (?, ?)');
+    for (const f of lijst) {
+      const token = crypto.randomUUID();
+      const bestandsnaam = Buffer.from(f.originalname, 'latin1').toString('utf8').slice(0, 200);
+      const ext = XML(f) ? '.xml' : TYPES[f.mimetype];
+      fs.writeFileSync(path.join(tmpMap(), `${token}${ext}`), f.buffer);
+      fs.writeFileSync(path.join(tmpMap(), `${token}.json`), JSON.stringify({ bestandsnaam, mimetype: XML(f) ? 'application/xml' : f.mimetype, ext, grootte: f.size }));
+      ins.run(token, bestandsnaam);
+    }
+    startWachtrij();
+    res.status(201).json({ toegevoegd: lijst.length });
+  });
+});
+const leesJob = (db, id) => {
+  const j = db.prepare('SELECT * FROM inlees_wachtrij WHERE id = ?').get(Number(id));
+  if (!j) throw Object.assign(new DomeinFout('Niet (meer) in de wachtrij'), { status: 404 });
+  return { ...j, samenvatting: j.samenvatting ? JSON.parse(j.samenvatting) : null };
+};
+const fout404 = (res, e) => res.status(e.status || (e instanceof DomeinFout ? 400 : 500)).json({ error: e.message });
+r.get('/wachtrij', (req, res) => {
+  const db = getDb();
+  const rijen = db.prepare(`SELECT * FROM inlees_wachtrij ${req.query.alle ? '' : "WHERE status <> 'afgehandeld'"} ORDER BY id DESC LIMIT 1000`).all()
+    .map(j => ({ ...j, samenvatting: j.samenvatting ? JSON.parse(j.samenvatting) : null }));
+  res.json({ bezig: !!werker, lijst: rijen });
+});
+r.get('/wachtrij/:id', (req, res) => {
+  try {
+    const db = getDb(); const j = leesJob(db, req.params.id);
+    if (j.status !== 'klaar') throw new DomeinFout(j.status === 'fout' ? j.fout : 'Nog niet gelezen.');
+    const r0 = JSON.parse(fs.readFileSync(path.join(tmpMap(), `${j.token}.res.json`), 'utf8'));
+    // het voorstel opnieuw koppelen: intussen kan er een artikel, leverancier of aankoop bijgekomen zijn
+    res.json({ ...r0, wachtrij_id: j.id });
+  } catch (e) { fout404(res, e); }
+});
+r.post('/wachtrij/:id/opnieuw', (req, res) => {
+  try { const db = getDb(); const j = leesJob(db, req.params.id); db.prepare(`UPDATE inlees_wachtrij SET status = 'wacht', fout = NULL WHERE id = ?`).run(j.id); startWachtrij(); res.json({ ok: true }); }
+  catch (e) { fout404(res, e); }
+});
+// afhandelen zonder iets in te lezen (bv. "al aanwezig en klopt"); { pdf: true } = de PDF bij de aankoop zetten als die er nog geen heeft
+r.post('/wachtrij/:id/afhandelen', (req, res) => {
+  try {
+    const db = getDb(); const j = leesJob(db, req.params.id);
+    let aankoopId = null;
+    if (req.body?.pdf && j.status === 'klaar') {
+      const r0 = JSON.parse(fs.readFileSync(path.join(tmpMap(), `${j.token}.res.json`), 'utf8'));
+      aankoopId = r0.voorstel?.vergelijking?.aankoop?.id || r0.voorstel?.dubbel?.id || null;
+      const m = leesMeta(j.token);
+      if (aankoopId && m && !db.prepare(`SELECT 1 FROM bijlagen WHERE entiteit = 'aankoop' AND entiteit_id = ?`).get(aankoopId)) {
+        const doel = `aankoop-${crypto.randomUUID()}${m.ext}`;
+        fs.copyFileSync(path.join(tmpMap(), `${j.token}${m.ext}`), path.join(bijlagenMap(), doel));
+        db.prepare('INSERT INTO bijlagen (entiteit, entiteit_id, bestandsnaam, pad, mimetype, grootte) VALUES (?,?,?,?,?,?)').run('aankoop', aankoopId, m.bestandsnaam, doel, m.mimetype, m.grootte);
+        logGebeurtenis(db, 'aankoop', aankoopId, 'gewijzigd', `Factuur-PDF toegevoegd (${m.bestandsnaam})`);
+      }
+    }
+    db.prepare(`UPDATE inlees_wachtrij SET status = 'afgehandeld', afgehandeld_op = datetime('now'), aankoop_id = COALESCE(?, aankoop_id) WHERE id = ?`).run(aankoopId, j.id);
+    ruimJobOp(j.token);
+    res.json({ ok: true });
+  } catch (e) { fout404(res, e); }
+});
+r.delete('/wachtrij/:id', (req, res) => {
+  try { const db = getDb(); const j = leesJob(db, req.params.id); if (j.status === 'bezig') throw new DomeinFout('Wordt nu gelezen, even geduld.'); db.prepare('DELETE FROM inlees_wachtrij WHERE id = ?').run(j.id); ruimJobOp(j.token); res.json({ ok: true }); }
+  catch (e) { fout404(res, e); }
+});
+function ruimJobOp(token) {
+  try { for (const f of fs.readdirSync(tmpMap())) if (f.startsWith(`${token}.`)) fs.unlinkSync(path.join(tmpMap(), f)); } catch { /* weg */ }
 }
 
 r.post('/', (req, res) => {
@@ -112,13 +255,16 @@ r.post('/:token/bevestig', (req, res) => {
   try {
     const ak = db.transaction(() => {
       const a = bevestig(db, req.body, m.bron === 'ubl' ? 'ubl' : 'ocr');
-      db.prepare('INSERT INTO bijlagen (entiteit, entiteit_id, bestandsnaam, pad, mimetype, grootte) VALUES (?,?,?,?,?,?)')
+      // 23-12: verschillen overgenomen in een aankoop die al een PDF heeft → geen tweede kopie
+      const heeftPdf = req.body?.overnemen && db.prepare(`SELECT 1 FROM bijlagen WHERE entiteit = 'aankoop' AND entiteit_id = ?`).get(a.id);
+      if (!heeftPdf) db.prepare('INSERT INTO bijlagen (entiteit, entiteit_id, bestandsnaam, pad, mimetype, grootte) VALUES (?,?,?,?,?,?)')
         .run('aankoop', a.id, m.bestandsnaam, doelNaam, m.mimetype, m.grootte);
+      db.prepare(`UPDATE inlees_wachtrij SET status = 'afgehandeld', afgehandeld_op = datetime('now'), aankoop_id = ? WHERE token = ?`).run(a.id, req.params.token);
       logGebeurtenis(db, 'aankoop', a.id, 'gewijzigd', `${a.gekoppeld ? 'Factuur gekoppeld uit' : req.body?.documentsoort === 'bestelbon' ? 'Bestelbon ingelezen uit' : 'Ingelezen uit'} ${m.bestandsnaam}${m.bron === 'ubl' ? ' (UBL, zonder Gemini)' : ''}`);
-      fs.copyFileSync(bron, path.join(bijlagenMap(), doelNaam));   // binnen de transactie: mislukt de kopie, dan wordt niets bewaard
+      if (!heeftPdf) fs.copyFileSync(bron, path.join(bijlagenMap(), doelNaam));   // binnen de transactie: mislukt de kopie, dan wordt niets bewaard
       return a;
     })();
-    for (const f of [bron, path.join(tmpMap(), `${req.params.token}.json`)]) { try { fs.unlinkSync(f); } catch { /* al weg */ } }
+    ruimJobOp(req.params.token);
     res.status(201).json(ak);
   } catch (e) {
     try { fs.unlinkSync(path.join(bijlagenMap(), doelNaam)); } catch { /* niet gekopieerd */ }
