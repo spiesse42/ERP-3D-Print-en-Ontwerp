@@ -137,7 +137,7 @@ test('Joybuy: korting per regel, 10 regels, nieuwe kleuren en groepen; totaal kl
   const a = ok(await vraag('GET', `/inkoop/aankopen/${ak.id}`));
   assert.deepEqual([a.status, a.totaal, a.regels.length], ['ontvangen', 98.89, 10]);
   const fils = ok(await vraag('GET', '/voorraad/artikelen?type=filament'));
-  assert.ok(fils.some(f => f.weergave === 'AnyCubic PLA · Textuurgrijs' && f.voorraad === 2));
+  assert.ok(fils.some(f => f.weergave === 'AnyCubic PLA · Grijs (Textuurgrijs)' && f.voorraad === 2));
   assert.ok(fils.some(f => f.weergave === 'eSUN PLA · Wit' && f.voorraad === 2));
   // zonder productcode onthoudt het ERP de omschrijving: de volgende keer herkend
   const r2 = await lees({ ...JOYBUY, factuurnummer: 'NL-2' });

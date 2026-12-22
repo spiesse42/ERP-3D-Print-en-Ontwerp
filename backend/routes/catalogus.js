@@ -8,9 +8,10 @@
 import { Router } from 'express';
 import { getDb } from '../db/index.js';
 import { isFkFout as isConstraintError, isUniekFout, DomeinFout } from '../domein/hulp.js';
-import { catalogus, zetMerk, zetMateriaal, zetKleur, wis, voegMerkSamen, voegMateriaalSamen, voegKleurSamen, voegArtikelSamen, voegPrijsgroepSamen, pasVoorstellenToe, bevestigGeenDubbel, opProef } from '../domein/filamentcatalogus.js';
+import { canoniekMerk, maakMateriaal, maakKleur, catalogus, zetMerk, zetMateriaal, zetKleur, wis, voegMerkSamen, voegMateriaalSamen, voegKleurSamen, voegArtikelSamen, voegPrijsgroepSamen, pasVoorstellenToe, bevestigGeenDubbel, opProef } from '../domein/filamentcatalogus.js';
 
 const r = Router();
+function fout(res, e) { return res.status(e.status || (e instanceof DomeinFout ? 400 : 500)).json({ error: e.message }); }
 
 const HEX_PATRONO = /^#[0-9a-fA-F]{6}$/;
 
@@ -29,7 +30,8 @@ function maakCatalogusRoutes(pad, tabel, naamLabel) {
   });
 
   r.post(`/${pad}`, (req, res) => {
-    const naam = String(req.body.naam || '').trim();
+    let naam = String(req.body.naam || '').trim();
+    if (pad === 'merken') naam = canoniekMerk(naam);   // 23-12: Anycubic, Polymaker…
     if (!naam) return res.status(400).json({ error: `${naamLabel} is verplicht` });
     const db = getDb();
     const bestaand = db.prepare(`SELECT naam FROM ${tabel} WHERE naam = ? COLLATE NOCASE`).get(naam);
@@ -44,27 +46,33 @@ function maakCatalogusRoutes(pad, tabel, naamLabel) {
 }
 
 maakCatalogusRoutes('merken', 'filament_merken', 'Merk');
-maakCatalogusRoutes('materialen', 'filament_materialen', 'Type');
+
+// 23-12: materialen = materiaal + soort (PLA + Matte → "PLA Matte"). Wie enkel
+// een naam geeft ("PLA Matte", "ASA-FR"), krijgt die meteen opgesplitst.
+// Bestaat de samengestelde naam al, dan komt die terug (geen dubbel).
+r.get('/materialen', (req, res) => res.json(getDb().prepare('SELECT id, naam, basis, soort FROM filament_materialen ORDER BY naam COLLATE NOCASE').all()));
+r.post('/materialen', (req, res) => {
+  try {
+    const m = maakMateriaal(getDb(), req.body || {});
+    if (m.bestond && m.naam.toLowerCase() === String(req.body?.naam || '').trim().toLowerCase() && !req.body?.basis) return res.status(400).json({ error: `Materiaal "${m.naam}" bestaat al` });
+    res.status(m.bestond ? 200 : 201).json(m);
+  } catch (e) { fout(res, e); }
+});
 
 r.get('/kleuren', (req, res) => {
-  const rows = getDb().prepare('SELECT id, naam, hex FROM filament_kleuren ORDER BY naam COLLATE NOCASE').all();
+  const rows = getDb().prepare('SELECT id, naam, hex, basis, officieel FROM filament_kleuren ORDER BY naam COLLATE NOCASE').all();
   res.json(rows);
 });
 
+// 23-12: kleur = Nederlands (officiële naam). Body { basis, officieel, hex }
+// of enkel { naam } (bv. van een factuur: "Black" → "Zwart (Black)"). Bestaat
+// die kleur al, dan komt ze terug. Geen of grijze kleurcode → standaardkleur.
 r.post('/kleuren', (req, res) => {
-  const naam = String(req.body.naam || '').trim();
-  const hex = String(req.body.hex || '').trim();
-  if (!naam) return res.status(400).json({ error: 'Kleurnaam is verplicht' });
-  if (!HEX_PATRONO.test(hex)) return res.status(400).json({ error: 'Kleurcode moet een geldige hex-code zijn, bv. #FF8800' });
-  const db = getDb();
-  const bestaand = db.prepare('SELECT naam FROM filament_kleuren WHERE naam = ? COLLATE NOCASE').get(naam);
-  if (bestaand) return res.status(400).json({ error: `Kleur "${bestaand.naam}" bestaat al` });
   try {
-    const result = db.prepare('INSERT INTO filament_kleuren (naam, hex) VALUES (?,?)').run(naam, hex);
-    res.status(201).json({ id: result.lastInsertRowid, naam, hex });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
+    const k = maakKleur(getDb(), req.body || {});
+    if (k.bestond && k.naam.toLowerCase() === String(req.body?.naam || '').trim().toLowerCase() && !req.body?.basis) return res.status(400).json({ error: `Kleur "${k.naam}" bestaat al` });
+    res.status(k.bestond ? 200 : 201).json(k);
+  } catch (e) { fout(res, e); }
 });
 
 // ── Filamenttypes (merk + materiaal → verkoopprijs/kg voor de
@@ -109,7 +117,7 @@ function valideerTypeBody(body) {
 
 r.get('/types', (req, res) => {
   const rows = getDb().prepare(`
-    SELECT ft.*, m.naam AS merk, mat.naam AS materiaal
+    SELECT ft.*, m.naam AS merk, mat.naam AS materiaal, mat.basis AS mat_basis, mat.soort AS mat_soort
     FROM filament_types ft
     JOIN filament_merken m ON m.id = ft.merk_id
     JOIN filament_materialen mat ON mat.id = ft.materiaal_id
@@ -173,7 +181,6 @@ r.delete('/types/:id', (req, res) => {
 });
 
 // ── Filamentcatalogus (22-12): één beheerplek ───────────────────────────
-const fout = (res, e) => res.status(e.status || (e instanceof DomeinFout ? 400 : 500)).json({ error: e.message });
 const doe = fn => (req, res) => { try { res.json(fn(getDb(), req) ?? { ok: true }); } catch (e) { fout(res, e); } };
 r.get('/catalogus', doe(db => catalogus(db)));
 // 23-12: groep bevestigen als aparte artikelen (body: { ids })

@@ -173,14 +173,14 @@ function Materiaalprijzen() {
     <div className="panel">
       <h3>Materiaalprijzen <button type="button" className="btn primary" onClick={() => openen('nieuw')}>Nieuw</button></h3>
       <div className="pbody">
-        {types.length === 0 ? <div className="leeg" style={{ padding: 20 }}><b>Nog geen prijsgroepen.</b>Een prijsgroep is een merk + type met een verkoopprijs per kg, bv. Bambu Lab · PLA Matte.</div> : (
+        {types.length === 0 ? <div className="leeg" style={{ padding: 20 }}><b>Nog geen prijsgroepen.</b>Een prijsgroep is een merk + materiaal (+ soort) met een verkoopprijs per kg, bv. Bambu Lab · PLA Matte.</div> : (
           <div className="listwrap">
             <table className="mini">
-              <thead><tr><th>Merk · type</th><th className="r">Verkoopprijs</th><th className="r">Rolgewicht</th><th className="r">Min – max rollen per kleur</th><th>Leverancier</th></tr></thead>
+              <thead><tr><th>Merk</th><th>Materiaal</th><th>Soort</th><th className="r">Verkoopprijs</th><th className="r">Rolgewicht</th><th className="r">Min – max rollen per kleur</th><th>Leverancier</th></tr></thead>
               <tbody>
                 {types.map(t => (
                   <tr key={t.id} className="clk" tabIndex={0} onClick={() => openen(t)} onKeyDown={e => { if (e.key === 'Enter') openen(t); }}>
-                    <td><b>{t.merk}</b> · {t.materiaal}</td>
+                    <td><b>{t.merk}</b></td><td>{t.mat_basis || t.materiaal}</td><td>{t.mat_basis ? (t.mat_soort || <span className="sub">—</span>) : <span className="sub">na te kijken</span>}</td>
                     <td className="r num">€ {Number(t.verkoopprijs_per_kg).toFixed(2).replace('.', ',')}/kg</td>
                     <td className="r num">{Number(t.rolgewicht_g).toLocaleString('nl-BE')} g</td>
                     <td className="r num">{t.min_rollen == null && t.max_rollen == null ? <span className="sub">—</span> : `${t.min_rollen ?? '…'} – ${t.max_rollen ?? '…'}`}</td>
@@ -191,7 +191,7 @@ function Materiaalprijzen() {
             </table>
           </div>
         )}
-        <p className="note" style={{ marginBottom: 0 }}>Materiaalkost = gewicht × verkoopprijs/kg × faalfactor. Min/max gelden per kleur; een kleur kan in Voorraad → Artikelen een eigen waarde krijgen. Leeg minimum = geen bestel-opvolging. Rolgewicht dient voor de kostprijs per kg.</p>
+        <p className="note" style={{ marginBottom: 0 }}>Materiaalkost = gewicht × verkoopprijs/kg × faalfactor. Min/max gelden per kleur; een kleur kan in Voorraad → Artikelen een eigen waarde krijgen. Leeg minimum = geen bestel-opvolging. Rolgewicht dient voor de kostprijs per kg. Een nieuw materiaal typ je als "PLA Matte" of "ASA FR": het ERP splitst het in materiaal + soort. Namen van merken, materialen en kleuren beheer je in <Link naar="/voorraad/filament">Voorraad → Filamentcatalogus</Link>.</p>
       </div>
       {open && (
         <Dialoog breed titel={open === 'nieuw' ? 'Nieuwe prijsgroep' : `${open.merk} · ${open.materiaal}`} onSluit={() => setOpen(null)}
@@ -202,7 +202,7 @@ function Materiaalprijzen() {
           </>}>
           <div className="fgrid">
             <KeuzeMetToevoegen id="m-merk" label="Merk" waarde={String(form.merk_id)} opties={merken || []} onKies={zet('merk_id')} onNieuw={nieuwMerk} watLabel="merk" />
-            <KeuzeMetToevoegen id="m-type" label="Type" waarde={String(form.materiaal_id)} opties={materialen || []} onKies={zet('materiaal_id')} onNieuw={nieuwMateriaal} watLabel="type" />
+            <KeuzeMetToevoegen id="m-type" label="Materiaal + soort" waarde={String(form.materiaal_id)} opties={materialen || []} onKies={zet('materiaal_id')} onNieuw={nieuwMateriaal} watLabel="materiaal (bv. PLA Matte)" />
             <div><label htmlFor="m-prijs">Verkoopprijs</label><div className="unit"><input id="m-prijs" className="inp num" inputMode="decimal" value={form.verkoopprijs_per_kg} onChange={e => zet('verkoopprijs_per_kg')(e.target.value)} placeholder="verplicht" /><span>€/kg</span></div></div>
             <div><label htmlFor="m-min">Minimum rollen per kleur</label><input id="m-min" className="inp num" inputMode="numeric" value={form.min_rollen} onChange={e => zet('min_rollen')(e.target.value)} placeholder="leeg = geen opvolging" /></div>
             <div><label htmlFor="m-max">Maximum rollen per kleur</label><input id="m-max" className="inp num" inputMode="numeric" value={form.max_rollen} onChange={e => zet('max_rollen')(e.target.value)} placeholder="te bestellen vult aan tot hier" /></div>
