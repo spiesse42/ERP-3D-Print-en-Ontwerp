@@ -72,7 +72,7 @@ test('instellingen: enkel bedrijfsgegevens via de API', async () => {
 
 test('catalogus: merken, materialen, kleuren en prijsgroepen', async () => {
   let r = await vraag('GET', '/filament/merken');
-  assert.equal(r.data.length, 8);
+  assert.equal(r.data.length, 9);   // +123-3D sinds 051
   r = await vraag('POST', '/filament/merken', { naam: 'bambu lab' });
   assert.equal(r.status, 400, 'duplicaat hoofdletterongevoelig geweigerd');
   r = await vraag('POST', '/filament/merken', { naam: 'Elegoo' });

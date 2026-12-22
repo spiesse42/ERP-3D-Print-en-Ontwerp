@@ -18,6 +18,7 @@ const Producten = lazy(() => import('./apps/voorraad/Producten.jsx'));
 const Mutaties = lazy(() => import('./apps/voorraad/Mutaties.jsx'));
 const Voorraadtelling = lazy(() => import('./apps/voorraad/Voorraadtelling.jsx'));
 const Categorieen = lazy(() => import('./apps/voorraad/Categorieen.jsx'));
+const Filamentcatalogus = lazy(() => import('./apps/voorraad/Filamentcatalogus.jsx'));
 const AankopenLijst = lazy(() => import('./apps/inkoop/AankopenLijst.jsx'));
 const AankoopFormulier = lazy(() => import('./apps/inkoop/AankoopFormulier.jsx'));
 const LeveranciersLijst = lazy(() => import('./apps/inkoop/LeveranciersLijst.jsx'));
@@ -65,6 +66,7 @@ export default function App() {
             <Route path="voorraad/mutaties" element={<Mutaties />} />
             <Route path="voorraad/telling" element={<Voorraadtelling />} />
             <Route path="voorraad/categorieen" element={<Categorieen />} />
+            <Route path="voorraad/filament" element={<Filamentcatalogus />} />
             <Route path="inkoop" element={<Navigate to="/inkoop/aankopen" replace />} />
             <Route path="inkoop/aankopen" element={<AankopenLijst />} />
             <Route path="inkoop/aankopen/:id" element={<AankoopFormulier />} />

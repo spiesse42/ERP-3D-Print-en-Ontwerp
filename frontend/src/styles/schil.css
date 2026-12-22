@@ -749,3 +749,10 @@ fieldset.regeleditor:disabled .filkeuze-pijl { display:none; }
 /* 16-12: bestanden van de klantenmap (Google Drive) */
 .drivelijst { list-style:none; margin:4px 0; }
 .drivelijst li { padding:3px 0; overflow-wrap:anywhere; }
+
+/* 22-12: filamentcatalogus */
+.fc-kop { display:flex; justify-content:flex-end; margin-bottom:8px; min-height:4px; }
+.fc-punten { margin:0 0 12px 18px; }
+.fc-punten li { margin:4px 0; }
+.fc-dubbel { border:1px solid var(--line); border-radius:var(--radius); padding:6px 10px; margin-bottom:8px; }
+.fc-dubbel-rij { display:flex; align-items:center; gap:8px; padding:3px 0; flex-wrap:wrap; }

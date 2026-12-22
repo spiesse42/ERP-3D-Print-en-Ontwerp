@@ -33,7 +33,7 @@ test('lege databank wordt gemigreerd tot de laatste versie', () => {
   sluitDb();
 });
 
-test('seed: 15 tarieven (machine_per_uur weg sinds 005, +4 printuurmodel sinds 030), 8 merken, 8 materialen, 16 kleuren, 3 printers', () => {
+test('seed: 15 tarieven (machine_per_uur weg sinds 005, +4 printuurmodel sinds 030), 9 merken (+123-3D sinds 051), 8 materialen, 16 kleuren, 3 printers', () => {
   const db = initDb(':memory:');
   const t = getTarieven(db);
   assert.equal(Object.keys(t).length, 15);
@@ -41,7 +41,7 @@ test('seed: 15 tarieven (machine_per_uur weg sinds 005, +4 printuurmodel sinds 0
   assert.equal(t.machine_per_uur, undefined, 'geen globaal machinetarief meer (beslissing 24-09)');
   assert.deepEqual(db.prepare('SELECT naam, machine_per_uur, actief FROM printers ORDER BY id').all().map(p => [p.naam, p.machine_per_uur, p.actief]),
     [['Bambu Lab A1 Mini', null, 1], ['Bambu Lab A1', null, 1], ['AnyCubic Kobra S1', null, 1]]);
-  assert.equal(db.prepare('SELECT COUNT(*) c FROM filament_merken').get().c, 8);
+  assert.equal(db.prepare('SELECT COUNT(*) c FROM filament_merken').get().c, 9);   // +123-3D sinds 051
   assert.equal(db.prepare('SELECT COUNT(*) c FROM filament_materialen').get().c, 8);
   assert.equal(db.prepare('SELECT COUNT(*) c FROM filament_kleuren').get().c, 16);
   sluitDb();
