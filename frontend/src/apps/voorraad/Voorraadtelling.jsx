@@ -3,8 +3,8 @@ import { api, BASE } from '../../lib/api.js';
 import { useData } from '../../schil/useData.js';
 import { useOmgeving } from '../../schil/Omgeving.jsx';
 import { ControlePaneel, Chip, Laden, Fout } from '../../schil/Weergaven.jsx';
-import { aantal, uitInvoer } from '../../lib/formaat.js';
-import { ArtikelNaam } from './ArtikelenLijst.jsx';
+import { aantal, uitInvoer, datum } from '../../lib/formaat.js';
+import { ArtikelNaam, Kleurstaal } from './ArtikelenLijst.jsx';
 import { eenheid } from './artikel.js';
 
 // Voorraadtelling (Odoo: "Physical Inventory"): tel wat er ligt, vul het
@@ -18,7 +18,14 @@ export default function Voorraadtelling() {
   const [type, setType] = useState(null);
   const [enkelVerschil, setEnkelVerschil] = useState(false);
   const [bezig, setBezig] = useState(false);
+  const [open, setOpen] = useState({});          // 23-12: artikel_id → rol open (meteen bewaard)
   const invoer = useRef(null);
+  const isOpen = a => (a.id in open ? open[a.id] : !!a.rol_open_op);
+  async function zetOpen(a, w) {
+    setOpen(o => ({ ...o, [a.id]: w }));
+    try { await api.put(`/voorraad/artikelen/${a.id}/rol-open`, { open: w }); }
+    catch (e) { setOpen(o => ({ ...o, [a.id]: !w })); melding(e.message, 'fout'); }
+  }
 
   const artikelen = useMemo(() => (data || []).filter(a => a.type !== 'dienst'), [data]);
   const verschil = a => { const g = uitInvoer(geteld[a.id]); return g === null || Number.isNaN(g) ? null : Math.round((g - a.voorraad) * 1e4) / 1e4; };
@@ -32,6 +39,15 @@ export default function Voorraadtelling() {
     return (!type || a.type === type) && (!enkelVerschil || teBoeken.includes(a))
       && (!q || [a.weergave, a.categorie, a.locatie].some(v => String(v || '').toLowerCase().includes(q)));
   });
+
+  // 23-12: filament per merk gegroepeerd (merk · materiaal soort · kleur), daarna de artikelen
+  const groepen = [];
+  for (const a of zichtbaar) {
+    const titel = a.type === 'filament' ? (a.merk || 'Filament') : 'Artikelen';
+    const g = groepen.find(x => x.titel === titel) || (groepen.push({ titel, filament: a.type === 'filament', rijen: [] }), groepen.at(-1));
+    g.rijen.push(a);
+  }
+  groepen.sort((x, y) => (x.filament === y.filament ? x.titel.localeCompare(y.titel, 'nl', { sensitivity: 'base' }) : x.filament ? -1 : 1));
 
   async function verwerk() {
     if (ongeldig.length) { melding('Vul geldige aantallen in (getal ≥ 0) of laat het veld leeg.', 'fout'); return; }
@@ -91,13 +107,19 @@ export default function Voorraadtelling() {
       ) : (
         <div className="page">
           <div className="panel telling">
-            <div className="trij kop" aria-hidden="true"><span>Artikel</span><span className="r">Systeem</span><span className="r">Geteld</span><span className="r">Verschil</span></div>
-            {zichtbaar.map(a => {
+            <div className="trij kop" aria-hidden="true"><span>Artikel</span><span className="c" title="Er is een rol open / in gebruik">Open</span><span className="r">Systeem</span><span className="r">Geteld</span><span className="r">Verschil</span></div>
+            {groepen.map(g => <div key={g.titel}>
+            <div className="trij groep"><span>{g.titel} <span className="sub">({g.rijen.length})</span></span></div>
+            {g.rijen.map(a => {
               const v = verschil(a);
               const fout2 = ongeldig.includes(a);
               return (
                 <div className="trij" key={a.id}>
-                  <span className="art"><ArtikelNaam a={a} /><span className="sub">{[a.categorie, a.locatie].filter(Boolean).join(' · ') || ' '}</span></span>
+                  <span className="art">{a.type === 'filament'
+                    ? <span className="artnaam"><Kleurstaal hex={a.kleur_hex} /><b>{a.materiaal} · {a.kleur}</b></span>
+                    : <ArtikelNaam a={a} />}
+                    <span className="sub">{[a.categorie, a.locatie, a.type === 'filament' && isOpen(a) && a.rol_open_op ? `open sinds ${datum(a.rol_open_op)}` : null].filter(Boolean).join(' · ') || ' '}</span></span>
+                  <span className="c">{a.type === 'filament' && <input type="checkbox" aria-label={`Rol open: ${a.weergave}`} checked={isOpen(a)} onChange={e => zetOpen(a, e.target.checked)} />}</span>
                   <span className="r num sys">{aantal(a.voorraad)} <span className="sub">{eenheid(a.voorraad, a.eenheid)}</span></span>
                   <span className="r">
                     <label className="sr-only" htmlFor={`t-${a.id}`}>Geteld: {a.weergave}</label>
@@ -108,9 +130,10 @@ export default function Voorraadtelling() {
                 </div>
               );
             })}
+            </div>)}
             {zichtbaar.length === 0 && <div className="leeg">Niets gevonden.</div>}
           </div>
-          <p className="note" style={{ margin: 0 }}>Leeg laten = niet geteld, er verandert niets. Meer dan het systeem: er komt een partij bij aan de laatst gekende prijs. Minder: er gaat af van de oudste partij (FIFO).</p>
+          <p className="note" style={{ margin: 0 }}>Leeg laten = niet geteld, er verandert niets. Meer dan het systeem: er komt een partij bij aan de laatst gekende prijs. Minder: er gaat af van de oudste partij (FIFO). "Open" = er is een rol aangebroken / in gebruik; wordt meteen bewaard (los van de telling) en vervalt als je de rol leegmeldt.</p>
         </div>
       )}
     </>

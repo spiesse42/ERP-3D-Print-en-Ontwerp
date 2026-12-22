@@ -186,7 +186,8 @@ function Lijsten({ tab, data, onOpen, herlaad }) {
   return null;
 }
 
-function Nazicht({ data, setTab, onSamen }) {
+function Nazicht({ data, setTab, onSamen, herlaad }) {
+  const { melding } = useOmgeving();
   const n = data.nazicht;
   const punt = (aantalX, tekst, tab) => (aantalX ? <li><b>{aantalX}</b> {tekst} {tab && <button type="button" className="btn klein ghost" onClick={() => setTab(tab)}>Bekijken</button>}</li> : null);
   const alles = n.merken_voorstel + n.materialen_open + n.kleuren_open + n.kleuren_zonder_code + n.dubbels + n.zonder_prijs.length + n.merken_ontbreken.length;
@@ -205,8 +206,8 @@ function Nazicht({ data, setTab, onSamen }) {
         </ul>
       )}
       {!!data.dubbels.length && <h4 className="tussenkop">Mogelijk dubbele artikelen</h4>}
-      {data.dubbels.map((g, i) => (
-        <div key={i} className="fc-dubbel">
+      {data.dubbels.map((g) => (
+        <div key={g.map(a => a.id).join('-')} className="fc-dubbel">
           {g.map(a => (
             <div key={a.id} className="fc-dubbel-rij">
               <Kleurbol hex={a.hex === '#888888' ? null : a.hex} />
@@ -216,9 +217,15 @@ function Nazicht({ data, setTab, onSamen }) {
               <button type="button" className="btn klein ghost" onClick={() => onSamen(a, g)}>Opnemen in…</button>
             </div>
           ))}
+          <div className="fc-dubbel-voet">
+            <button type="button" className="btn klein" onClick={async () => {
+              try { await api.post('/filament/catalogus/geen-dubbel', { ids: g.map(a => a.id) }); melding('Bevestigd als aparte artikelen: wordt niet meer gemeld.'); await herlaad(); }
+              catch (e) { melding(e.message, 'fout'); }
+            }}>Geen dubbel: aparte kleuren</button>
+          </div>
         </div>
       ))}
-      {!!data.dubbels.length && <p className="note">Zelfde merk, materiaal en basiskleur. Is het dezelfde rol? "Opnemen in…" brengt voorraad, aankopen, mutaties en gebruik samen in het andere artikel. Verschillende producten (bv. PLA en PLA Matte)? Laat ze dan staan.</p>}
+      {!!data.dubbels.length && <p className="note">Zelfde merk, materiaal en basiskleur. Is het dezelfde rol? "Opnemen in…" brengt voorraad, aankopen, mutaties en gebruik samen in het andere artikel. Verschillende kleuren of producten? Kies "Geen dubbel: aparte kleuren", dan verdwijnt de groep uit deze lijst.</p>}
       {!!n.zonder_prijs.length && <>
         <h4 className="tussenkop">Rollen zonder aankoopprijs</h4>
         <ul>{n.zonder_prijs.map(a => <li key={a.id}><Link naar={`/voorraad/artikelen/${a.id}`}>{a.weergave}</Link> <span className="sub">({a.rollen} partij{a.rollen === 1 ? '' : 'en'})</span></li>)}</ul>
@@ -248,7 +255,7 @@ export default function Filamentcatalogus() {
             <Tabs tabs={TABS.map(([id, l]) => [id, id === 'nazicht' && data.nazicht.dubbels ? `${l} (${data.nazicht.dubbels})` : l])} actief={tab} onKies={setTab} />
             <div className="tabelvak" style={{ marginTop: 12 }}>
               {tab === 'nazicht'
-                ? <Nazicht data={data} setTab={setTab} onSamen={(a, g) => setSamen({ lijst: 'artikelen', van: { id: a.id, naam: a.weergave }, opties: g.filter(x => x.id !== a.id).sort((x, y) => y.gebruik - x.gebruik || y.voorraad - x.voorraad).map(x => ({ id: x.id, naam: `${x.weergave} (${aantal(x.voorraad)} rollen)` })) })} />
+                ? <Nazicht data={data} setTab={setTab} herlaad={herlaad} onSamen={(a, g) => setSamen({ lijst: 'artikelen', van: { id: a.id, naam: a.weergave }, opties: g.filter(x => x.id !== a.id).sort((x, y) => y.gebruik - x.gebruik || y.voorraad - x.voorraad).map(x => ({ id: x.id, naam: `${x.weergave} (${aantal(x.voorraad)} rollen)` })) })} />
                 : <Lijsten tab={tab} data={data} herlaad={herlaad} onOpen={x => (tab === 'prijsgroepen'
                   ? setSamen({ lijst: 'prijsgroepen', van: x, opties: data.prijsgroepen.filter(t => t.id !== x.id).sort((a, b) => (b.merk_id === x.merk_id) - (a.merk_id === x.merk_id)).map(t => ({ id: t.id, naam: `${t.merk} ${t.materiaal}` })) })
                   : setOpen(x))} />}
