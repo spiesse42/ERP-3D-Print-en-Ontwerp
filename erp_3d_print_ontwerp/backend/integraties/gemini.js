@@ -45,7 +45,8 @@ Geef terug:
 - regels: ELKE regel van het document, over alle pagina's heen, in volgorde.
 
 Per regel:
-- soort: "filament" (een rol 3D-printfilament), "artikel" (een ander fysiek product: onderdelen, gereedschap, magneten, ringen, …) of "kost" (verzending/freight/shipping/"Standard", administratiekost, …)
+- soort: "filament" (een rol 3D-printfilament), "artikel" (een ander fysiek product dat we in voorraad houden: onderdelen, klein gereedschap, magneten, ringen, …) of "kost" (alles wat niet in voorraad gaat: verzending/freight/shipping/"Standard", verzendlabels, licenties, abonnementen, software, administratiekost, en een 3D-printer, machine of ander toestel)
+- kost_soort (enkel bij soort "kost"): "verzending" (verzending, verzendlabels), "licentie" (licentie, abonnement, lidmaatschap, software), "investering" (3D-printer, machine, toestel, groot gereedschap) of "overige"
 - omschrijving: de productomschrijving zoals op de factuur, zonder marketingtekst (max. 120 tekens)
 - productcode: SKU / artikelnummer / productcode van de leverancier indien vermeld (bv. "A01-G7-1.75-1000-SPLFREE"), anders leeg
 - aantal: het aantal (rollen, stuks); in een bestelmail staat dat vaak achteraan als "x2"
@@ -82,6 +83,7 @@ export const SCHEMA = {
         type: 'OBJECT',
         properties: {
           soort: { type: 'STRING', enum: ['filament', 'artikel', 'kost'] },
+          kost_soort: { type: 'STRING', enum: ['verzending', 'licentie', 'investering', 'overige'] },
           omschrijving: { type: 'STRING' },
           productcode: { type: 'STRING' },
           aantal: { type: 'NUMBER' },

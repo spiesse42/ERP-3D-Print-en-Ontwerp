@@ -18,6 +18,7 @@
 //    aankoop (bron OCR), bijlage, productcodes onthouden, en (standaard)
 //    meteen ontvangen in voorraad.
 
+import { raadKostSoort, geldigeKostSoort } from './kostsoort.js';
 import { maakKleur, maakMateriaal, canoniekMerk } from './filamentcatalogus.js';
 import { DomeinFout, optioneelGetal, rond } from './hulp.js';
 import { leesArtikelInvoer, maakArtikel, weergaveNaam } from './artikelen.js';
@@ -148,7 +149,9 @@ export function koppel(db, g) {
     const prijs = Number.isFinite(Number(r.prijs_per_eenheid)) && r.prijs_per_eenheid !== null ? rond(Number(r.prijs_per_eenheid))
       : Number.isFinite(Number(r.regeltotaal)) && r.regeltotaal !== null ? rond(Number(r.regeltotaal) / aantal) : null;
     const basis = { nr: i + 1, omschrijving: tekst(r.omschrijving) || '', productcode: tekst(r.productcode), aantal, prijs_per_eenheid: prijs };
-    if (r.soort === 'kost') return { ...basis, status: 'kost', soort: 'kost' };
+    // 23-12: kosten met een soort (verzending, licentie, investering, overige); een printer of toestel = investering
+    if (r.soort === 'kost' || (r.soort === 'artikel' && raadKostSoort(basis.omschrijving) === 'investering'))
+      return { ...basis, status: 'kost', soort: 'kost', kost_soort: geldigeKostSoort(r.kost_soort) || raadKostSoort(basis.omschrijving) };
 
     // a/b: wat het ERP onthouden heeft bij deze leverancier
     if (lev) {
@@ -388,7 +391,7 @@ export function bevestig(db, invoer, bron = 'ocr') {
     if (r.soort === 'kost') {
       const oms = tekst(r.omschrijving);
       if (!oms) throw new DomeinFout(`Regel ${i + 1}: vul een omschrijving in`);
-      return { artikel_id: null, plaatshouder_materiaal_id: null, plaatshouder_kleur_id: null, omschrijving: oms, aantal, prijs_per_eenheid: prijs,
+      return { artikel_id: null, plaatshouder_materiaal_id: null, plaatshouder_kleur_id: null, omschrijving: oms, aantal, prijs_per_eenheid: prijs, kost_soort: geldigeKostSoort(r.kost_soort) || raadKostSoort(oms),
         aankoop_regel_id: koppelId && r.aankoop_regel_id ? Number(r.aankoop_regel_id) : null };
     }
     const artikelId = artikelVoorRegel(db, { ...r, prijs_per_eenheid: prijs }, i);
@@ -449,8 +452,8 @@ function koppelFactuur(db, aankoopId, { levId, factuurnummer, bestelnummer, rege
   const gebruikt = new Set();
   const updPrijs = db.prepare('UPDATE aankoop_regels SET prijs_per_eenheid = ?, aantal = ? WHERE id = ?');
   const updPartij = db.prepare('UPDATE voorraad_partijen SET prijs_per_eenheid = ? WHERE aankoop_regel_id = ?');
-  const ins = db.prepare(`INSERT INTO aankoop_regels (aankoop_id, volgorde, artikel_id, plaatshouder_materiaal_id, plaatshouder_kleur_id, omschrijving, aantal, prijs_per_eenheid)
-    VALUES (?,?,?,?,?,?,?,?)`);
+  const ins = db.prepare(`INSERT INTO aankoop_regels (aankoop_id, volgorde, artikel_id, plaatshouder_materiaal_id, plaatshouder_kleur_id, omschrijving, aantal, prijs_per_eenheid, kost_soort)
+    VALUES (?,?,?,?,?,?,?,?,?)`);
   // 29-09: vangnet tegen dubbele regels. Een factuurregel zonder koppeling
   // (bv. filament dat pas bij het inlezen herkend werd, of verzending met een
   // andere naam) koppelt aan een nog vrije regel van de bestelling met
@@ -475,7 +478,7 @@ function koppelFactuur(db, aankoopId, { levId, factuurnummer, bestelnummer, rege
       }
       bijgewerkt += 1;
     } else {
-      ins.run(aankoopId, volgorde++, r.artikel_id, null, null, r.omschrijving, r.aantal, r.prijs_per_eenheid);
+      ins.run(aankoopId, volgorde++, r.artikel_id, null, null, r.omschrijving, r.aantal, r.prijs_per_eenheid, r.artikel_id ? null : (r.kost_soort || raadKostSoort(r.omschrijving)));
       toegevoegd += 1;
     }
   }

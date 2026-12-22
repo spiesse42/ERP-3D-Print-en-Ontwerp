@@ -69,7 +69,11 @@ export function uitkomstVan(v) {
   if (v.bestelling) return 'bij_bestelling';
   return 'nieuw';
 }
-const samenvatting = (v, bestandsnaam) => ({ bestandsnaam, leverancier: v.leverancier?.naam || null, factuurnummer: v.factuurnummer || null, datum: v.datum || null,
+// 23-12: in één klik inboeken kan als alles herkend is (geen nieuwe artikelen of filament),
+// het geen bestelbon is en de factuur nog niet in het ERP staat
+export const inboekbaar = v => v.documentsoort !== 'bestelbon' && !v.dubbel && !v.mogelijk_dubbel && !v.bestelling
+  && (v.leverancier?.id || v.leverancier?.naam) && v.regels?.length > 0 && v.regels.every(r => r.soort === 'kost' || (r.soort === 'artikel' && r.artikel_id));
+const samenvatting = (v, bestandsnaam) => ({ bestandsnaam, inboekbaar: !!inboekbaar(v), kosten: (v.regels || []).filter(r => r.soort === 'kost').map(r => r.kost_soort), leverancier: v.leverancier?.naam || null, factuurnummer: v.factuurnummer || null, datum: v.datum || null,
   totaal: v.totaal_factuur ?? null, regels: v.regels?.length || 0, klopt: v.klopt, aankoop: v.vergelijking?.aankoop?.nummer || v.mogelijk_dubbel?.nummer || v.bestelling?.nummer || null,
   verschillen: v.vergelijking?.verschillen?.length ?? v.mogelijk_dubbel?.vergelijking?.verschillen?.length ?? null, zonder_pdf: !!(v.vergelijking?.zonder_pdf) });
 
@@ -175,6 +179,20 @@ r.post('/wachtrij/:id/afhandelen', (req, res) => {
     res.json({ ok: true });
   } catch (e) { fout404(res, e); }
 });
+// 23-12: inboeken zonder nakijkscherm (body { voorraad: true|false }); enkel als alles herkend is
+r.post('/wachtrij/:id/inboeken', (req, res) => {
+  try {
+    const db = getDb(); const j = leesJob(db, req.params.id);
+    if (j.status !== 'klaar') throw new DomeinFout('Nog niet gelezen.');
+    const r0 = JSON.parse(fs.readFileSync(path.join(tmpMap(), `${j.token}.res.json`), 'utf8'));
+    const v = r0.voorstel;
+    if (!inboekbaar(v)) throw new DomeinFout('Deze factuur vraagt een keuze (nieuw artikel of filament, al aanwezig, bestelling…): open "Nakijken".');
+    const body = { leverancier: v.leverancier.id ? { id: v.leverancier.id } : v.leverancier, factuurnummer: v.factuurnummer, bestelnummer: v.bestelnummer, datum: v.datum,
+      documentsoort: 'factuur', zonder_voorraad: !req.body?.voorraad, meteen_ontvangen: !!req.body?.voorraad,
+      regels: v.regels.map(r => ({ soort: r.soort, artikel_id: r.artikel_id || null, omschrijving: r.omschrijving, productcode: r.productcode, aantal: r.aantal, prijs_per_eenheid: r.prijs_per_eenheid, kost_soort: r.kost_soort })) };
+    res.status(201).json(bevestigToken(db, j.token, body));
+  } catch (e) { fout404(res, e); }
+});
 r.delete('/wachtrij/:id', (req, res) => {
   try { const db = getDb(); const j = leesJob(db, req.params.id); if (j.status === 'bezig') throw new DomeinFout('Wordt nu gelezen, even geduld.'); db.prepare('DELETE FROM inlees_wachtrij WHERE id = ?').run(j.id); ruimJobOp(j.token); res.json({ ok: true }); }
   catch (e) { fout404(res, e); }
@@ -246,32 +264,35 @@ r.get('/:token/bestand', (req, res) => {
   res.sendFile(path.join(tmpMap(), `${req.params.token}${m.ext}`));
 });
 
-r.post('/:token/bevestig', (req, res) => {
-  const m = leesMeta(req.params.token);
-  if (!m) return res.status(404).json({ error: 'Tijdelijk bestand niet (meer) gevonden. Lees de factuur opnieuw in.' });
-  const db = getDb();
-  const bron = path.join(tmpMap(), `${req.params.token}${m.ext}`);
+// Nagekeken gegevens → aankoop + bijlage, in één keer (ook gebruikt door "inboeken" vanuit de wachtrij)
+function bevestigToken(db, token, body) {
+  const m = leesMeta(token);
+  if (!m) throw Object.assign(new DomeinFout('Tijdelijk bestand niet (meer) gevonden. Lees de factuur opnieuw in.'), { status: 404 });
+  const bron = path.join(tmpMap(), `${token}${m.ext}`);
   const doelNaam = `aankoop-${crypto.randomUUID()}${m.ext}`;
   try {
     const ak = db.transaction(() => {
-      const a = bevestig(db, req.body, m.bron === 'ubl' ? 'ubl' : 'ocr');
+      const a = bevestig(db, body, m.bron === 'ubl' ? 'ubl' : 'ocr');
       // 23-12: verschillen overgenomen in een aankoop die al een PDF heeft → geen tweede kopie
-      const heeftPdf = req.body?.overnemen && db.prepare(`SELECT 1 FROM bijlagen WHERE entiteit = 'aankoop' AND entiteit_id = ?`).get(a.id);
+      const heeftPdf = body?.overnemen && db.prepare(`SELECT 1 FROM bijlagen WHERE entiteit = 'aankoop' AND entiteit_id = ?`).get(a.id);
       if (!heeftPdf) db.prepare('INSERT INTO bijlagen (entiteit, entiteit_id, bestandsnaam, pad, mimetype, grootte) VALUES (?,?,?,?,?,?)')
         .run('aankoop', a.id, m.bestandsnaam, doelNaam, m.mimetype, m.grootte);
-      db.prepare(`UPDATE inlees_wachtrij SET status = 'afgehandeld', afgehandeld_op = datetime('now'), aankoop_id = ? WHERE token = ?`).run(a.id, req.params.token);
-      logGebeurtenis(db, 'aankoop', a.id, 'gewijzigd', `${a.gekoppeld ? 'Factuur gekoppeld uit' : req.body?.documentsoort === 'bestelbon' ? 'Bestelbon ingelezen uit' : 'Ingelezen uit'} ${m.bestandsnaam}${m.bron === 'ubl' ? ' (UBL, zonder Gemini)' : ''}`);
+      db.prepare(`UPDATE inlees_wachtrij SET status = 'afgehandeld', afgehandeld_op = datetime('now'), aankoop_id = ? WHERE token = ?`).run(a.id, token);
+      logGebeurtenis(db, 'aankoop', a.id, 'gewijzigd', `${a.gekoppeld ? 'Factuur gekoppeld uit' : body?.documentsoort === 'bestelbon' ? 'Bestelbon ingelezen uit' : 'Ingelezen uit'} ${m.bestandsnaam}${m.bron === 'ubl' ? ' (UBL, zonder Gemini)' : ''}`);
       if (!heeftPdf) fs.copyFileSync(bron, path.join(bijlagenMap(), doelNaam));   // binnen de transactie: mislukt de kopie, dan wordt niets bewaard
       return a;
     })();
-    ruimJobOp(req.params.token);
-    res.status(201).json(ak);
+    ruimJobOp(token);
+    return ak;
   } catch (e) {
     try { fs.unlinkSync(path.join(bijlagenMap(), doelNaam)); } catch { /* niet gekopieerd */ }
-    if (e instanceof DomeinFout) return res.status(400).json({ error: e.message });
-    if (isFkFout(e)) return res.status(400).json({ error: 'Onbekend artikel, merk, type, kleur of categorie' });
-    res.status(500).json({ error: e.message });
+    if (isFkFout(e)) throw new DomeinFout('Onbekend artikel, merk, type, kleur of categorie');
+    throw e;
   }
+}
+r.post('/:token/bevestig', (req, res) => {
+  try { res.status(201).json(bevestigToken(getDb(), req.params.token, req.body)); }
+  catch (e) { res.status(e.status || (e instanceof DomeinFout ? 400 : 500)).json({ error: e.message }); }
 });
 
 export default r;
