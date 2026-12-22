@@ -2,6 +2,7 @@ import { initDb } from './db/index.js';
 import { maakApp } from './app.js';
 import { startWachter } from './productie/wachter.js';
 import { startAutoBackup } from './domein/onderhoud.js';
+import { startWachtrij } from './routes/inlezen.js';
 
 // 3010 i.p.v. het gebruikelijkere 3000: op dell-test blokkeert Windows poort
 // 3000 met EACCES (permission denied), vermoedelijk een Hyper-V/WSL2/Docker
@@ -16,4 +17,6 @@ maakApp().listen(PORT, '0.0.0.0', () => {
   if (process.env.PRINTERWACHTER !== 'uit') startWachter();
   // Automatische backup (stap 8): bij het opstarten en elke 24 u. BACKUP=uit schakelt uit.
   startAutoBackup();
+  // 23-12: facturen die nog in de inleeswachtrij stonden, verder lezen
+  startWachtrij();
 });
