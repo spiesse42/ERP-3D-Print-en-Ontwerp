@@ -48,6 +48,9 @@ export default function Overzicht() {
             <div className="kpi"><div className="l">Ontvangen</div><div className="w">{euro(o.totaal.ontvangen)}</div><div className="s">op de betaaldatum</div></div>
             <div className="kpi"><div className="l">Aankopen</div><div className="w">{euro(o.totaal.aankopen)}</div><div className="s">incl. btw · materiaal & voorraad {euro(o.totaal.materiaal)} · kosten {euro(o.totaal.kosten)}</div></div>
             <div className="kpi"><div className="l">Winst (richtwaarde)</div><div className="w">{euro(o.totaal.winst)}</div><div className="s">omzet − aankopen (zonder investeringen)</div></div>
+            {o.voorraad ? <div className="kpi"><div className="l">Winst na voorraadwijziging</div><div className="w">{euro(o.totaal.winst_na_voorraad)}</div>
+              <div className="s">voorraad grondstoffen {euro(o.voorraad.begin)} → {euro(o.voorraad.eind)} ({o.voorraad.wijziging >= 0 ? '+' : ''}{euro(o.voorraad.wijziging)}): enkel het verbruik is kost, zoals je boekhouder rekent</div></div>
+              : <div className="kpi"><div className="l">Voorraad 31/12</div><div className="w">—</div><div className="s">Nog geen voorraadlijst {o.jaar} vastgelegd: de winst telt alle aankopen als kost. <Link naar="/voorraad/voorraadlijst">Voorraadlijst</Link></div></div>}
             {o.totaal.investeringen > 0 && <div className="kpi"><div className="l">Investeringen</div><div className="w">{euro(o.totaal.investeringen)}</div><div className="s">printers, toestellen: apart, niet in de winst (afschrijving: zie Accountable)</div></div>}
             {o.gratis?.aantal > 0 && (
               <div className="kpi"><div className="l">Gratis geleverd</div><div className="w">{euro(o.gratis.kost)}</div>
@@ -59,7 +62,7 @@ export default function Overzicht() {
               <Drempel label="Omzet — btw-vrijstelling kleine onderneming" lijn={o.drempels.omzet}
                 uitleg={`Jaardrempel ${euro(o.drempels.omzet.drempel_vol)}${o.drempels.pro_rata ? `, pro rata voor ${o.drempels.dagen} van ${o.drempels.dagen_in_jaar} dagen (start ${datum(o.drempels.startdatum)})` : ''}. Tot 10 % erboven mag je het jaar uitdoen; daarboven meteen btw-plichtig.`} />
               <Drempel label="Winst — geen sociale bijdragen in bijberoep" lijn={o.drempels.winst}
-                uitleg={`Jaardrempel ${euro(o.drempels.winst.drempel_vol)} netto belastbaar inkomen${o.drempels.pro_rata ? ', pro rata' : ''}. De winst hier is omzet min aankopen: kosten die enkel in Accountable staan, tellen niet mee.`} />
+                uitleg={`Jaardrempel ${euro(o.drempels.winst.drempel_vol)} netto belastbaar inkomen${o.drempels.pro_rata ? ', pro rata' : ''}. De winst hier is omzet min aankopen${o.voorraad ? ', gecorrigeerd met de voorraadwijziging grondstoffen' : ''}: kosten die enkel in Accountable staan, tellen niet mee.`} />
               <p className="note" style={{ margin: 0 }}>Enkel een richtwaarde, geen officiële berekening. Kijk de bedragen van dit jaar na bij je boekhouder of sociaal verzekeringsfonds en pas ze aan in <Link naar="/instellingen/bedrijf">Instellingen → Bedrijfsgegevens</Link>{!o.drempels.startdatum && ' (daar vul je ook de startdatum in voor de pro-rataberekening)'}.</p>
             </div>
           </div>
