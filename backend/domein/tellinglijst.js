@@ -8,7 +8,7 @@ import ExcelJS from 'exceljs';
 import { DomeinFout } from './hulp.js';
 import { leesArtikelen } from './artikelen.js';
 
-const KOP = ['ID', 'Artikel', 'Soort', 'Categorie', 'Locatie', 'Eenheid', 'Systeem', 'Geteld', 'Verschil', 'Waarde (€)', 'Rol open'];
+const KOP = ['ID', 'Artikel', 'Soort', 'Categorie', 'Locatie', 'Eenheid', 'Systeem', 'Geteld', 'Verschil', 'Waarde (€)', 'Rollen open'];
 
 export async function tellingExcel(db, { datum }) {
   const waarde = db.prepare(`SELECT SUM(aantal_resterend * prijs_per_eenheid) w FROM voorraad_partijen WHERE artikel_id = ? AND aantal_resterend > 0 AND prijs_per_eenheid IS NOT NULL`);
@@ -33,7 +33,7 @@ export async function tellingExcel(db, { datum }) {
     const r = 4 + i;
     const w = waarde.get(a.id)?.w;
     ws.getRow(r).values = [a.id, a.weergave, a.type === 'filament' ? 'Filament' : 'Artikel', a.categorie || '', a.locatie || '', a.eenheid || 'stuk',
-      Math.round(Number(a.voorraad || 0) * 1000) / 1000, null, { formula: `IF(H${r}="","",H${r}-G${r})` }, w == null ? null : Math.round(w * 100) / 100, a.rol_open_op ? 'ja' : ''];
+      Math.round(Number(a.voorraad || 0) * 1000) / 1000, null, { formula: `IF(H${r}="","",H${r}-G${r})` }, w == null ? null : Math.round(w * 100) / 100, a.type === 'filament' ? (a.rollen_open || 0) : null];
     ws.getCell(`H${r}`).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF6CC' } };
     ws.getCell(`H${r}`).border = { bottom: { style: 'thin', color: { argb: 'FFBBBBBB' } } };
     ws.getCell(`J${r}`).numFmt = '#,##0.00';

@@ -18,13 +18,20 @@ export default function Voorraadtelling() {
   const [type, setType] = useState(null);
   const [enkelVerschil, setEnkelVerschil] = useState(false);
   const [bezig, setBezig] = useState(false);
-  const [open, setOpen] = useState({});          // 23-12: artikel_id → rol open (meteen bewaard)
+  // 23-12: aantal rollen open / in gebruik (meteen bewaard bij verlaten van het veld)
+  const [open, setOpen] = useState({});          // artikel_id → tekst in het veld
+  const [bewaardOpen, setBewaardOpen] = useState({});   // artikel_id → { rollen_open, rol_open_op } na bewaren
   const invoer = useRef(null);
-  const isOpen = a => (a.id in open ? open[a.id] : !!a.rol_open_op);
-  async function zetOpen(a, w) {
-    setOpen(o => ({ ...o, [a.id]: w }));
-    try { await api.put(`/voorraad/artikelen/${a.id}/rol-open`, { open: w }); }
-    catch (e) { setOpen(o => ({ ...o, [a.id]: !w })); melding(e.message, 'fout'); }
+  const openNu = a => bewaardOpen[a.id] || { rollen_open: a.rollen_open || 0, rol_open_op: a.rol_open_op };
+  async function bewaarOpen(a) {
+    if (!(a.id in open)) return;
+    const t = String(open[a.id]).trim();
+    if ((t === '' ? 0 : Number(t.replace(',', '.'))) === openNu(a).rollen_open) { setOpen(o => { const n = { ...o }; delete n[a.id]; return n; }); return; }
+    try {
+      const r = await api.put(`/voorraad/artikelen/${a.id}/rol-open`, { aantal: t });
+      setBewaardOpen(b => ({ ...b, [a.id]: r }));
+      setOpen(o => { const n = { ...o }; delete n[a.id]; return n; });
+    } catch (e) { melding(e.message, 'fout'); setOpen(o => { const n = { ...o }; delete n[a.id]; return n; }); }
   }
 
   const artikelen = useMemo(() => (data || []).filter(a => a.type !== 'dienst'), [data]);
@@ -107,7 +114,7 @@ export default function Voorraadtelling() {
       ) : (
         <div className="page">
           <div className="panel telling">
-            <div className="trij kop" aria-hidden="true"><span>Artikel</span><span className="c" title="Er is een rol open / in gebruik">Open</span><span className="r">Systeem</span><span className="r">Geteld</span><span className="r">Verschil</span></div>
+            <div className="trij kop" aria-hidden="true"><span>Artikel</span><span className="c" title="Hoeveel rollen open / in gebruik">Open</span><span className="r">Systeem</span><span className="r">Geteld</span><span className="r">Verschil</span></div>
             {groepen.map(g => <div key={g.titel}>
             <div className="trij groep"><span>{g.titel} <span className="sub">({g.rijen.length})</span></span></div>
             {g.rijen.map(a => {
@@ -118,8 +125,10 @@ export default function Voorraadtelling() {
                   <span className="art">{a.type === 'filament'
                     ? <span className="artnaam"><Kleurstaal hex={a.kleur_hex} /><b>{a.materiaal} · {a.kleur}</b></span>
                     : <ArtikelNaam a={a} />}
-                    <span className="sub">{[a.categorie, a.locatie, a.type === 'filament' && isOpen(a) && a.rol_open_op ? `open sinds ${datum(a.rol_open_op)}` : null].filter(Boolean).join(' · ') || ' '}</span></span>
-                  <span className="c">{a.type === 'filament' && <input type="checkbox" aria-label={`Rol open: ${a.weergave}`} checked={isOpen(a)} onChange={e => zetOpen(a, e.target.checked)} />}</span>
+                    <span className="sub">{[a.categorie, a.locatie, a.type === 'filament' && openNu(a).rollen_open > 0 && openNu(a).rol_open_op ? `${openNu(a).rollen_open} open sinds ${datum(openNu(a).rol_open_op)}` : null].filter(Boolean).join(' · ') || ' '}</span></span>
+                  <span className="c">{a.type === 'filament' && <input className="inp num" inputMode="numeric" aria-label={`Rollen open: ${a.weergave}`} placeholder="0"
+                    value={a.id in open ? open[a.id] : (openNu(a).rollen_open || '')} onChange={e => setOpen(o => ({ ...o, [a.id]: e.target.value }))}
+                    onBlur={() => bewaarOpen(a)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />}</span>
                   <span className="r num sys">{aantal(a.voorraad)} <span className="sub">{eenheid(a.voorraad, a.eenheid)}</span></span>
                   <span className="r">
                     <label className="sr-only" htmlFor={`t-${a.id}`}>Geteld: {a.weergave}</label>
@@ -133,7 +142,7 @@ export default function Voorraadtelling() {
             </div>)}
             {zichtbaar.length === 0 && <div className="leeg">Niets gevonden.</div>}
           </div>
-          <p className="note" style={{ margin: 0 }}>Leeg laten = niet geteld, er verandert niets. Meer dan het systeem: er komt een partij bij aan de laatst gekende prijs. Minder: er gaat af van de oudste partij (FIFO). "Open" = er is een rol aangebroken / in gebruik; wordt meteen bewaard (los van de telling) en vervalt als je de rol leegmeldt.</p>
+          <p className="note" style={{ margin: 0 }}>Leeg laten = niet geteld, er verandert niets. Meer dan het systeem: er komt een partij bij aan de laatst gekende prijs. Minder: er gaat af van de oudste partij (FIFO). "Open" = hoeveel van die rollen aangebroken / in gebruik zijn; wordt meteen bewaard (los van de telling) en telt één af als je een rol leegmeldt.</p>
         </div>
       )}
     </>

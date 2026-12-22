@@ -25,7 +25,7 @@ test('T1. export: ID, Systeem, lege kolom Geteld, waarde; inlezen geeft de ingev
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(Buffer.from(await res.arrayBuffer()));
   const ws = wb.worksheets[0];
-  assert.deepEqual(ws.getRow(3).values.slice(1), ['ID', 'Artikel', 'Soort', 'Categorie', 'Locatie', 'Eenheid', 'Systeem', 'Geteld', 'Verschil', 'Waarde (€)', 'Rol open']);
+  assert.deepEqual(ws.getRow(3).values.slice(1), ['ID', 'Artikel', 'Soort', 'Categorie', 'Locatie', 'Eenheid', 'Systeem', 'Geteld', 'Verschil', 'Waarde (€)', 'Rollen open']);
   const rijen = [];
   ws.eachRow((row, n) => { if (n > 3 && Number.isInteger(row.getCell(1).value)) rijen.push(n); });
   const rijVan = id => rijen.find(n => ws.getRow(n).getCell(1).value === id);

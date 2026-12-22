@@ -146,16 +146,20 @@ r.put('/artikelen/:id', metFouten((req, res) => {
 // Mee: eigenschappen, prijzen, printprofiel, onderdelen, leveranciers en de
 // webshopgegevens (tekst, kleuren, vinkjes; verborgen). Niet mee: voorraad,
 // bewegingen, foto's/bestanden, Sanity-koppeling, slug en historiek.
-// 23-12: rol open / in gebruik (Voorraadtelling) — body { open: true|false }
+// 23-12: aantal rollen open / in gebruik (Voorraadtelling) — body { aantal }
 r.put('/artikelen/:id/rol-open', metFouten((req, res) => {
   const db = getDb();
-  const a = db.prepare('SELECT id, type, rol_open_op FROM artikelen WHERE id = ?').get(Number(req.params.id));
+  const a = db.prepare('SELECT id, type, rollen_open FROM artikelen WHERE id = ?').get(Number(req.params.id));
   if (!a) return res.status(404).json({ error: 'Artikel niet gevonden' });
   if (a.type !== 'filament') throw new DomeinFout('Enkel bij filament.');
-  const open = !!req.body?.open;
-  db.prepare(`UPDATE artikelen SET rol_open_op = ${open ? "COALESCE(rol_open_op, date('now'))" : 'NULL'} WHERE id = ?`).run(a.id);
-  if (open !== !!a.rol_open_op) logGebeurtenis(db, 'artikel', a.id, 'gewijzigd', open ? 'Rol open / in gebruik' : 'Geen rol meer open');
-  res.json({ id: a.id, rol_open_op: db.prepare('SELECT rol_open_op FROM artikelen WHERE id = ?').get(a.id).rol_open_op });
+  const t = String(req.body?.aantal ?? '').trim();
+  const n = t === '' ? 0 : Number(t.replace(',', '.'));
+  if (!Number.isInteger(n) || n < 0) throw new DomeinFout('Aantal open rollen: een geheel getal (0 of meer).');
+  const vr = db.prepare('SELECT COALESCE(SUM(aantal_resterend), 0) v FROM voorraad_partijen WHERE artikel_id = ?').get(a.id).v;
+  if (n > Math.ceil(vr - 1e-9)) throw new DomeinFout(`Er zijn maar ${String(Math.round(vr * 1000) / 1000).replace('.', ',')} rollen in voorraad.`);
+  db.prepare(`UPDATE artikelen SET rollen_open = ?, rol_open_op = CASE WHEN ? = 0 THEN NULL ELSE COALESCE(rol_open_op, date('now')) END WHERE id = ?`).run(n, n, a.id);
+  if (n !== a.rollen_open) logGebeurtenis(db, 'artikel', a.id, 'gewijzigd', `Rollen open: ${a.rollen_open} → ${n}`);
+  res.json(db.prepare('SELECT id, rollen_open, rol_open_op FROM artikelen WHERE id = ?').get(a.id));
 }));
 r.post('/artikelen/:id/kopie', metFouten((req, res) => {
   const db = getDb();
