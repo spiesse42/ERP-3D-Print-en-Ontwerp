@@ -10,6 +10,16 @@ Bijgehouden tijdens de ontwikkeling. Wat hier staat is (nog) niet gebouwd.
   (Andere computers → 3D plezier) en op de pc? Nog niet getest: of Google een map mag aanmaken
   onder "Andere computers"; zo niet → andere aanpak zoeken.
 
+## Gebouwd: oude aankoopfacturen opnieuw inlezen (23-12-2026)
+
+- Inkoop → **Facturen in bulk**: een hele map PDF's in één keer; het ERP leest ze in de achtergrond
+  en zet ze klaar per uitkomst (nieuw / al aanwezig, klopt / al aanwezig met verschillen / mogelijk
+  al aanwezig / niet gelukt).
+- **Zonder voorraad**: aankoop bewaard (prijzen, leverancier, PDF), status "Afgesloten", boekt
+  niets in en telt niet als "nog te ontvangen". Inkoopprijs enkel bijgewerkt als het de recentste factuur is.
+- **Vergelijken**: een factuur die al in het ERP staat, toont de verschillen; "verschillen overnemen"
+  werkt prijzen/aantallen/regels bij zonder de voorraadaantallen te veranderen.
+
 ## Gebouwd: webshopbestellingen (07-10-2026)
 
 - Verkoop → **Webshop**: het ERP haalt de betaalde bestellingen zelf op uit Supabase (geen

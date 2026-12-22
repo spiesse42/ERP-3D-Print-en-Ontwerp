@@ -8,7 +8,7 @@ export const APPS = [
   { id: 'productie',    naam: 'Productie',    icoon: 'nozzle',   kleur: '#3a6ea8', klaar: true,
     menu: [['', 'Printers'], ['opdrachten', 'Printopdrachten'], ['runs', 'Runs']] },
   { id: 'inkoop',       naam: 'Inkoop',       icoon: 'kar',      kleur: '#6b7d3a', klaar: true,
-    menu: [['aankopen', 'Aankopen'], ['inlezen', 'Factuur / bestelbon inlezen'], ['leveranciers', 'Leveranciers']] },
+    menu: [['aankopen', 'Aankopen'], ['inlezen', 'Factuur / bestelbon inlezen'], ['bulk', 'Facturen in bulk'], ['leveranciers', 'Leveranciers']] },
   { id: 'voorraad',     naam: 'Voorraad',     icoon: 'spoel',    kleur: '#8a5a2b', klaar: true,
     menu: [['artikelen', 'Artikelen'], ['producten', 'Producten'], ['te-bestellen', 'Te bestellen'], ['mutaties', 'Mutaties'], ['telling', 'Voorraadtelling'], ['filament', 'Filamentcatalogus'], ['categorieen', 'Categorieën']] },
   // 30-09: de mailbox (IMAP) met koppelingen naar klanten, dossiers en inkoop

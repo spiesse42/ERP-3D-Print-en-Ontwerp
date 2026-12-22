@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api, BASE } from '../../lib/api.js';
 import { useData } from '../../schil/useData.js';
 import { useOmgeving } from '../../schil/Omgeving.jsx';
@@ -30,6 +31,25 @@ function KeuzeOfNieuw({ label, opties, id, naam, onWijzig }) {
         <option value="__nieuw__">{nieuw ? 'Nieuw:' : '+ Nieuw…'}</option>
       </select>
       {nieuw && <input className="inp" aria-label={`Nieuwe ${label.toLowerCase()}`} placeholder={`Nieuwe ${label.toLowerCase()}`} value={naam || ''} onChange={e => onWijzig({ id: null, naam: e.target.value })} />}
+    </div>
+  );
+}
+
+// 23-12: factuur die al (of mogelijk al) in het ERP staat: verschillen tonen en kiezen
+function Vergelijking({ titel, v, f, setF, doel = null }) {
+  const keuze = f.overnemen ? 'overnemen' : f.toch_dubbel ? 'nieuw' : 'niets';
+  const zet = k => setF(x => ({ ...x, overnemen: k === 'overnemen', toch_dubbel: k === 'nieuw' }));
+  return (
+    <div className={`waarschuwing${v.klopt ? ' info-lint' : ''}`} style={{ display: 'block' }} role="status">
+      <b>{titel}</b> — {v.klopt ? 'komt overeen met de factuur.' : `${v.verschillen.length} verschil${v.verschillen.length === 1 ? '' : 'len'}:`}
+      {!v.klopt && <ul style={{ margin: '4px 0 6px 18px' }}>{v.verschillen.map((x, i) => <li key={i}>{x.tekst}</li>)}</ul>}
+      {v.zonder_pdf && <div className="sub">De aankoop heeft nog geen factuur-PDF{f.wachtrij_id ? ': "afhandelen" of "overnemen" zet ze erbij.' : '.'}</div>}
+      <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', marginTop: 6 }}>
+        {(!v.klopt || doel) && <label className="vinkje"><input type="radio" name="dubbelkeuze" checked={keuze === 'overnemen'} onChange={() => zet('overnemen')} /> {v.klopt ? `Koppelen aan ${v.aankoop.nummer}` : `Verschillen overnemen in ${v.aankoop.nummer}`}</label>}
+        <label className="vinkje"><input type="radio" name="dubbelkeuze" checked={keuze === 'niets'} onChange={() => zet('niets')} /> Niets doen</label>
+        <label className="vinkje"><input type="radio" name="dubbelkeuze" checked={keuze === 'nieuw'} onChange={() => zet('nieuw')} /> Toch als nieuwe aankoop</label>
+      </div>
+      {keuze === 'overnemen' && <div className="sub" style={{ marginTop: 4 }}>Prijzen en aantallen van de factuur gaan naar de bestaande regels, regels die enkel op de factuur staan komen erbij. Regels die enkel in het ERP staan, blijven staan (verwijder ze zelf als ze fout zijn). Voorraadaantallen veranderen niet.</div>}
     </div>
   );
 }
@@ -68,6 +88,7 @@ export default function FactuurInlezen() {
         leesIn(new File([await res.blob()], uitMail.naam, { type: uitMail.type }));
       } catch (e) { setFout(e.message); }
     })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function leesIn(bestand, tekst = null) {
@@ -76,17 +97,33 @@ export default function FactuurInlezen() {
     try {
       const fd = new FormData();
       if (tekst) fd.append('tekst', tekst); else fd.append('bestand', bestand);
-      const r = await api.upload('/inkoop/inlezen', fd);
+      toon(await api.upload('/inkoop/inlezen', fd));
+    } catch (e) { setFout(e.message); setFase('kiezen'); }
+  }
+
+  // 23-12: een factuur uit de wachtrij (Facturen in bulk) nakijken
+  const [params] = useSearchParams();
+  const wachtrijId = params.get('wachtrij');
+  useEffect(() => {
+    if (!wachtrijId) return;
+    setFout(null); setFase('lezen');
+    api.get(`/inkoop/inlezen/wachtrij/${wachtrijId}`).then(r => toon(r, true)).catch(e => { setFout(e.message); setFase('kiezen'); });
+  }, [wachtrijId]);
+
+  function toon(r, uitWachtrij = false) {
       const v = r.voorstel;
       setLees({ token: r.token, bestandsnaam: r.bestandsnaam, mimetype: r.mimetype, model: r.model, hoofdmodel: r.hoofdmodel, controle: r.controle || null, bron: r.bron || 'ocr' });
       setF({
         leverancier: v.leverancier, factuurnummer: v.factuurnummer || '', datum: v.datum || '', totaal: v.totaal_factuur,
         documentsoort: v.documentsoort || 'factuur', bestelnummer: v.bestelnummer || '', bestelling: v.bestelling || null, koppelen: !!v.bestelling,
-        dubbel: v.dubbel, toch_dubbel: false, meteen_ontvangen: !v.bestelling && v.documentsoort !== 'bestelbon', locatie: '', prijzenKg: {},
+        dubbel: v.dubbel, toch_dubbel: false, meteen_ontvangen: !uitWachtrij && !v.bestelling && v.documentsoort !== 'bestelbon', locatie: '', prijzenKg: {},
+        // 23-12: oude facturen (wachtrij) standaard zonder voorraad; al aanwezig met verschillen → standaard overnemen
+        zonder_voorraad: uitWachtrij && v.documentsoort !== 'bestelbon', wachtrij_id: r.wachtrij_id || null,
+        vergelijking: v.vergelijking || null, mogelijk_dubbel: v.mogelijk_dubbel || null,
+        overnemen: v.vergelijking ? !v.vergelijking.klopt : false,
         regels: v.regels.map((r0, i) => ({ ...r0, sleutel: i, aantal: naarInvoer(r0.aantal), prijs_per_eenheid: naarInvoer(r0.prijs_per_eenheid), artikel_id: r0.artikel_id ?? '', aankoop_regel_id: r0.aankoop_regel_id ?? '' })),
       });
       setFase('nakijken');
-    } catch (e) { setFout(e.message); setFase('kiezen'); }
   }
 
   const zetRegel = (i, w) => setF(x => ({ ...x, regels: x.regels.map((r, j) => (j === i ? { ...r, ...w } : r)) }));
@@ -115,6 +152,14 @@ export default function FactuurInlezen() {
   const som = f ? f.regels.reduce((s, r) => { const a = uitInvoer(r.aantal), p = uitInvoer(r.prijs_per_eenheid); return s + (a > 0 && p >= 0 && p !== null ? a * p : 0); }, 0) : 0;
   const klopt = f?.totaal == null ? null : Math.abs(f.totaal - som) <= 0.02;
 
+  // 23-12: verschillen overnemen in de aankoop die er al is (of de "mogelijk dezelfde")
+  const overneemDoel = f?.overnemen ? (f.vergelijking?.aankoop || f.mogelijk_dubbel || null) : null;
+  async function afhandelen() {
+    setBezig(true);
+    try { await api.post(`/inkoop/inlezen/wachtrij/${f.wachtrij_id}/afhandelen`, { pdf: true }); zetVuil(false); melding('Afgehandeld.'); navigeer('/inkoop/bulk'); }
+    catch (e) { melding(e.message, 'fout'); setBezig(false); }
+  }
+
   async function bevestig() {
     const ontbreekt = nieuweGroepen.find(([k]) => { const p = uitInvoer(f.prijzenKg[k]); return p === null || Number.isNaN(p); });
     if (ontbreekt) { melding(`Vul de verkoopprijs per kg in voor de nieuwe prijsgroep ${ontbreekt[1]}.`, 'fout'); return; }
@@ -124,10 +169,11 @@ export default function FactuurInlezen() {
       const koppel = !bestelbon && f.bestelling && f.koppelen;
       const body = {
         leverancier: f.leverancier.id ? { id: f.leverancier.id } : f.leverancier,
-        documentsoort: f.documentsoort, bestelnummer: f.bestelnummer, aankoop_id: koppel ? f.bestelling.id : null,
-        factuurnummer: bestelbon ? null : f.factuurnummer, datum: f.datum, meteen_ontvangen: !bestelbon && f.meteen_ontvangen, locatie: f.locatie, toch_dubbel: f.toch_dubbel,
+        documentsoort: f.documentsoort, bestelnummer: f.bestelnummer, aankoop_id: overneemDoel ? overneemDoel.id : koppel ? f.bestelling.id : null,
+        overnemen: !!overneemDoel, zonder_voorraad: !bestelbon && (f.zonder_voorraad || !!overneemDoel),
+        factuurnummer: bestelbon ? null : f.factuurnummer, datum: f.datum, meteen_ontvangen: !bestelbon && !overneemDoel && !f.zonder_voorraad && f.meteen_ontvangen, locatie: f.locatie, toch_dubbel: f.toch_dubbel,
         regels: f.regels.map(r => ({
-          aankoop_regel_id: koppel && r.aankoop_regel_id ? Number(r.aankoop_regel_id) : null,
+          aankoop_regel_id: koppel && !overneemDoel && r.aankoop_regel_id ? Number(r.aankoop_regel_id) : null,
           soort: r.soort, artikel_id: r.artikel_id || null, nieuw_artikel: r.nieuw_artikel,
           filament: r.filament ? { ...r.filament, verkoopprijs_per_kg: uitInvoer(f.prijzenKg[sleutelGroep(r.filament)]) } : undefined,
           omschrijving: r.omschrijving, productcode: r.productcode, aantal: uitInvoer(r.aantal), prijs_per_eenheid: uitInvoer(r.prijs_per_eenheid),
@@ -135,11 +181,12 @@ export default function FactuurInlezen() {
       };
       const ak = await api.post(`/inkoop/inlezen/${lees.token}/bevestig`, body);
       zetVuil(false);
-      melding(ak.gekoppeld
+      melding(overneemDoel ? `Verschillen overgenomen in ${ak.nummer}: ${ak.bijgewerkt} regel${ak.bijgewerkt === 1 ? '' : 's'} bijgewerkt${ak.toegevoegd ? `, ${ak.toegevoegd} toegevoegd` : ''}.`
+        : ak.gekoppeld
         ? `Factuur gekoppeld aan ${ak.nummer}: ${ak.bijgewerkt} regel${ak.bijgewerkt === 1 ? '' : 's'} bijgewerkt${ak.toegevoegd ? `, ${ak.toegevoegd} toegevoegd` : ''}.`
         : bestelbon ? `Bestelling ${ak.nummer} aangemaakt (besteld). Ontvang de rollen als ze binnen zijn; de factuur koppel je later aan deze aankoop.`
-        : `Aankoop ${ak.nummer} aangemaakt${f.meteen_ontvangen ? ' en in voorraad ontvangen' : ''}.`);
-      navigeer(`/inkoop/aankopen/${ak.id}`);
+        : `Aankoop ${ak.nummer} aangemaakt${f.zonder_voorraad ? ' (zonder voorraad)' : f.meteen_ontvangen ? ' en in voorraad ontvangen' : ''}.`);
+      navigeer(f.wachtrij_id ? '/inkoop/bulk' : `/inkoop/aankopen/${ak.id}`);
     } catch (e) { melding(e.message, 'fout'); }
     finally { setBezig(false); }
   }
@@ -197,8 +244,9 @@ export default function FactuurInlezen() {
               <button type="button" className="btn terug" onClick={() => { zetVuil(false); setFase('kiezen'); setF(null); }}><Icoon naam="pijlLinks" maat={16} /> Ander document</button>
             </div>
             <div className="btns">
-              <button type="button" className="btn primary" disabled={bezig || (f.dubbel && !f.toch_dubbel && !koppelModus)} onClick={bevestig}>
-                {bezig ? 'Bezig…' : bestelbonModus ? 'Bestelling aanmaken' : koppelModus ? `Koppelen aan ${f.bestelling.nummer}` : 'Aankoop aanmaken'}</button>
+              {f.wachtrij_id && <button type="button" className="btn" disabled={bezig} onClick={afhandelen} title="Niets inlezen; uit de lijst Facturen in bulk halen (de PDF komt bij de aankoop als die er nog geen heeft)">{f.vergelijking?.klopt ? 'Klopt: afhandelen' : 'Afhandelen zonder inlezen'}</button>}
+              <button type="button" className="btn primary" disabled={bezig || (f.dubbel && !f.toch_dubbel && !koppelModus && !overneemDoel)} onClick={bevestig}>
+                {bezig ? 'Bezig…' : overneemDoel ? `Verschillen overnemen in ${overneemDoel.nummer}` : bestelbonModus ? 'Bestelling aanmaken' : koppelModus ? `Koppelen aan ${f.bestelling.nummer}` : 'Aankoop aanmaken'}</button>
             </div>
           </div>
           <div className="sheet-head">
@@ -223,12 +271,14 @@ export default function FactuurInlezen() {
               <label className="vinkje" style={{ marginTop: 6 }}><input type="checkbox" checked={f.koppelen} onChange={e => setF(x => ({ ...x, koppelen: e.target.checked }))} /> Factuur aan {f.bestelling.nummer} koppelen (prijzen per regel bijwerken, ook van wat al ontvangen is), i.p.v. een nieuwe aankoop</label>
             </div>
           )}
-          {f.dubbel && !koppelModus && (
+          {f.dubbel && !koppelModus && !f.vergelijking && (
             <div className="waarschuwing">
               <b>{bestelbonModus ? 'Deze bestelling werd al ingelezen' : 'Deze factuur werd al ingelezen'}</b> ({f.dubbel.nummer}).
               <label className="vinkje"><input type="checkbox" checked={f.toch_dubbel} onChange={e => setF(x => ({ ...x, toch_dubbel: e.target.checked }))} /> Toch opnieuw inlezen</label>
             </div>
           )}
+          {f.vergelijking && !koppelModus && <Vergelijking titel={`Deze factuur werd al ingelezen: aankoop ${f.vergelijking.aankoop.nummer}`} v={f.vergelijking} f={f} setF={setF} />}
+          {!f.vergelijking && f.mogelijk_dubbel && !koppelModus && <Vergelijking titel={`Mogelijk al aanwezig: aankoop ${f.mogelijk_dubbel.nummer} (zelfde leverancier, datum en totaal${f.mogelijk_dubbel.factuurnummer ? `, factuurnummer ${f.mogelijk_dubbel.factuurnummer}` : ', zonder factuurnummer'})`} v={f.mogelijk_dubbel.vergelijking} f={f} setF={setF} doel={f.mogelijk_dubbel} />}
           <div className="fields">
             <div>
               <Veld label="Leverancier" id="i-lev" hint={f.leverancier.id ? null : 'Nieuwe leverancier: wordt aangemaakt bij bevestigen.'}>
@@ -254,12 +304,13 @@ export default function FactuurInlezen() {
             <div>
               {!bestelbonModus && <Veld label="Totaal factuur"><b className="num">{euro(f.totaal)}</b></Veld>}
               {!bestelbonModus && <Veld label="Som van de regels"><span className="num">{euro(Math.round(som * 100) / 100)}</span> {klopt === true ? <span className="badge b-pos">klopt</span> : klopt === false ? <span className="badge b-warn">verschil {euro(Math.round((f.totaal - som) * 100) / 100)}</span> : null}</Veld>}
-              {bestelbonModus ? <Veld label="Voorraad"><span className="sub">Nog niets: ontvang de rollen als ze binnen zijn (Inkoop → aankoop → Ontvangen). Prijzen mogen leeg blijven; ze komen met de factuur.</span></Veld> : (
-                <Veld label="Voorraad">
-                  <label className="vinkje" htmlFor="i-ontv"><input id="i-ontv" type="checkbox" checked={f.meteen_ontvangen} onChange={e => setF(x => ({ ...x, meteen_ontvangen: e.target.checked }))} /> {koppelModus ? 'Wat nog openstaat meteen in voorraad ontvangen' : 'Meteen in voorraad ontvangen'}</label>
+              {overneemDoel ? <Veld label="Voorraad"><span className="sub">Verandert niet: enkel de aankoop {overneemDoel.nummer} wordt bijgewerkt.</span></Veld> : bestelbonModus ? <Veld label="Voorraad"><span className="sub">Nog niets: ontvang de rollen als ze binnen zijn (Inkoop → aankoop → Ontvangen). Prijzen mogen leeg blijven; ze komen met de factuur.</span></Veld> : (
+                <Veld label="Voorraad" hint={f.zonder_voorraad ? 'Oude factuur: de voorraad is al geteld. De aankoop wordt bewaard (prijzen, leverancier, PDF) maar boekt niets in en staat niet als "nog te ontvangen".' : null}>
+                  <label className="vinkje" htmlFor="i-zonder"><input id="i-zonder" type="checkbox" checked={f.zonder_voorraad} onChange={e => setF(x => ({ ...x, zonder_voorraad: e.target.checked }))} /> Zonder voorraad (oude factuur, voorraad al geteld)</label>
+                  {!f.zonder_voorraad && <label className="vinkje" htmlFor="i-ontv"><input id="i-ontv" type="checkbox" checked={f.meteen_ontvangen} onChange={e => setF(x => ({ ...x, meteen_ontvangen: e.target.checked }))} /> {koppelModus ? 'Wat nog openstaat meteen in voorraad ontvangen' : 'Meteen in voorraad ontvangen'}</label>}
                 </Veld>
               )}
-              {!bestelbonModus && f.meteen_ontvangen && <Veld label="Locatie" id="i-loc"><input id="i-loc" className="inp" value={f.locatie} placeholder="optioneel" onChange={e => setF(x => ({ ...x, locatie: e.target.value }))} /></Veld>}
+              {!bestelbonModus && !overneemDoel && !f.zonder_voorraad && f.meteen_ontvangen && <Veld label="Locatie" id="i-loc"><input id="i-loc" className="inp" value={f.locatie} placeholder="optioneel" onChange={e => setF(x => ({ ...x, locatie: e.target.value }))} /></Veld>}
             </div>
           </div>
 

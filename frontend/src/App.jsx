@@ -24,6 +24,7 @@ const AankoopFormulier = lazy(() => import('./apps/inkoop/AankoopFormulier.jsx')
 const LeveranciersLijst = lazy(() => import('./apps/inkoop/LeveranciersLijst.jsx'));
 const LeverancierFormulier = lazy(() => import('./apps/inkoop/LeverancierFormulier.jsx'));
 const FactuurInlezen = lazy(() => import('./apps/inkoop/FactuurInlezen.jsx'));
+const FacturenBulk = lazy(() => import('./apps/inkoop/FacturenBulk.jsx'));
 const DossiersLijst = lazy(() => import('./apps/dossiers/DossiersLijst.jsx'));
 const DossierFormulier = lazy(() => import('./apps/dossiers/DossierFormulier.jsx'));
 const OffertesLijst = lazy(() => import('./apps/dossiers/OffertesLijst.jsx'));
@@ -71,6 +72,7 @@ export default function App() {
             <Route path="inkoop/aankopen" element={<AankopenLijst />} />
             <Route path="inkoop/aankopen/:id" element={<AankoopFormulier />} />
             <Route path="inkoop/inlezen" element={<FactuurInlezen />} />
+            <Route path="inkoop/bulk" element={<FacturenBulk />} />
             <Route path="inkoop/leveranciers" element={<LeveranciersLijst />} />
             <Route path="inkoop/leveranciers/:id" element={<LeverancierFormulier />} />
             <Route path="dossiers" element={<DossiersLijst />} />

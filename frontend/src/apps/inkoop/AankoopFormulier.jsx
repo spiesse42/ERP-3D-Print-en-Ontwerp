@@ -124,6 +124,7 @@ export default function AankoopFormulier() {
     </>,
     deels: <button type="button" className="btn primary" onClick={startOntvangen}>Rest ontvangen</button>,
     ontvangen: null,
+    afgesloten: <button type="button" className="btn ghost" title="Oude factuur, ingelezen zonder voorraad. Heropenen = de regels toch nog in voorraad kunnen ontvangen." onClick={() => actie('heropenen', 'Heropend: de regels kunnen ontvangen worden.', { titel: 'Toch ontvangen?', tekst: `${ak.nummer} werd ingelezen zonder voorraad (de voorraad was al geteld). Heropenen om de regels toch nog in voorraad te ontvangen?`, bevestigLabel: 'Heropenen', annuleerLabel: 'Terug' })}>Toch ontvangen…</button>,
     geannuleerd: <button type="button" className="btn" onClick={() => actie('heropenen', 'Aankoop heropend.')}>Heropenen</button>,
   })[status];
 

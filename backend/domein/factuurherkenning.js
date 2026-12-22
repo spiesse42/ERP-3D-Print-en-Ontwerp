@@ -210,11 +210,23 @@ export function koppel(db, g) {
   const dubbel = levVoorstel.id && factuurnummer
     ? db.prepare('SELECT id, nummer FROM aankopen WHERE leverancier_id = ? AND extern_factuurnummer = ? COLLATE NOCASE').get(levVoorstel.id, factuurnummer) ?? null
     : null;
+  const datum = /^\d{4}-\d{2}-\d{2}$/.test(g?.datum || '') ? g.datum : null;
+  // 23-12: al ingelezen → vergelijken met wat bewaard is; zonder factuurnummer:
+  // "mogelijk al aanwezig" (zelfde leverancier, datum en totaal)
+  const vergelijking = dubbel && documentsoort !== 'bestelbon' ? vergelijk(db, dubbel.id, { regels, totaal, datum }) : null;
+  let mogelijkDubbel = null;
+  if (!dubbel && documentsoort !== 'bestelbon' && levVoorstel.id && datum && totaal != null) {
+    // met een factuurnummer: enkel aankopen zonder factuurnummer (anders is het gewoon een andere factuur)
+    const kand = db.prepare(`SELECT id FROM aankopen WHERE leverancier_id = ? AND datum = ? AND geannuleerd_op IS NULL ${factuurnummer ? 'AND extern_factuurnummer IS NULL' : ''}`).all(levVoorstel.id, datum)
+      .map(x => leesAankoop(db, x.id)).find(a => Math.abs(a.totaal - totaal) <= 0.02);
+    if (kand) mogelijkDubbel = { id: kand.id, nummer: kand.nummer, factuurnummer: kand.extern_factuurnummer, vergelijking: vergelijk(db, kand.id, { regels, totaal, datum }) };
+  }
   return {
     leverancier: levVoorstel,
     factuurnummer,
-    datum: /^\d{4}-\d{2}-\d{2}$/.test(g?.datum || '') ? g.datum : null,
+    datum,
     totaal_factuur: totaal,
+    vergelijking, mogelijk_dubbel: mogelijkDubbel,
     som_regels: som,
     klopt: totaal === null ? null : Math.abs(totaal - som) <= 0.02,
     dubbel: documentsoort === 'bestelbon' ? (bestelling ? { id: bestelling.id, nummer: bestelling.nummer } : null) : dubbel,
@@ -223,6 +235,30 @@ export function koppel(db, g) {
     bestelling: documentsoort !== 'bestelbon' && bestelling && !bestelling.extern_factuurnummer ? bestelling : null,
     regels,
   };
+}
+
+// 23-12: een factuur die al ingelezen is, vergelijken met de bewaarde aankoop.
+// Per factuurregel: zelfde artikel (of kostregel) → aantal en prijs; wat enkel
+// op de factuur of enkel in het ERP staat; datum, totaal en de PDF.
+export function vergelijk(db, aankoopId, { regels, totaal, datum }) {
+  const a = leesAankoop(db, aankoopId);
+  const vrij = [...a.regels];
+  const verschillen = [];
+  const bedrag = x => (x == null ? '—' : `€ ${Number(x).toFixed(2).replace('.', ',')}`);
+  for (const r of regels) {
+    let i = vrij.findIndex(o => (r.artikel_id ? o.artikel_id === r.artikel_id : r.soort === 'kost' && o.soort === 'kost' && norm(o.omschrijving) === norm(r.omschrijving)));
+    if (i < 0 && r.soort === 'kost') i = vrij.findIndex(o => o.soort === 'kost');
+    const naam = r.artikel?.weergave || r.omschrijving || 'regel';
+    if (i < 0) { verschillen.push({ soort: 'extra', tekst: `Enkel op de factuur: ${naam} (${String(r.aantal).replace('.', ',')} × ${bedrag(r.prijs_per_eenheid)})` }); continue; }
+    const o = vrij.splice(i, 1)[0];
+    if (Math.abs((o.aantal || 0) - (r.aantal || 0)) > 1e-6) verschillen.push({ soort: 'aantal', tekst: `${o.weergave}: aantal ${String(o.aantal).replace('.', ',')} in het ERP, ${String(r.aantal).replace('.', ',')} op de factuur` });
+    if (r.prijs_per_eenheid != null && (o.prijs_per_eenheid == null || Math.abs(o.prijs_per_eenheid - r.prijs_per_eenheid) > 0.005)) verschillen.push({ soort: 'prijs', tekst: `${o.weergave}: prijs ${bedrag(o.prijs_per_eenheid)} in het ERP, ${bedrag(r.prijs_per_eenheid)} op de factuur` });
+  }
+  for (const o of vrij) verschillen.push({ soort: 'ontbreekt', tekst: `Enkel in het ERP: ${o.weergave} (niet op de factuur)` });
+  if (datum && a.datum !== datum) verschillen.push({ soort: 'datum', tekst: `Datum ${a.datum.split('-').reverse().join('/')} in het ERP, ${datum.split('-').reverse().join('/')} op de factuur` });
+  if (totaal != null && Math.abs(a.totaal - totaal) > 0.02) verschillen.push({ soort: 'totaal', tekst: `Totaal ${bedrag(a.totaal)} in het ERP, ${bedrag(totaal)} op de factuur` });
+  const zonderPdf = !a.bijlagen.length;
+  return { aankoop: { id: a.id, nummer: a.nummer, status: a.status, datum: a.datum, totaal: a.totaal }, verschillen, zonder_pdf: zonderPdf, klopt: !verschillen.length };
 }
 
 const bestelNorm = s => String(s ?? '').replace(/[\s#-]/g, '').toLowerCase();
@@ -336,8 +372,8 @@ export function bevestig(db, invoer, bron = 'ocr') {
     if (d) throw new DomeinFout(`Bestelling ${bestelnummer} van deze leverancier werd al ingelezen (${d.nummer})`);
   }
   if (factuurnummer && !invoer.toch_dubbel) {
-    const d = db.prepare('SELECT nummer FROM aankopen WHERE leverancier_id = ? AND extern_factuurnummer = ? COLLATE NOCASE').get(levId, factuurnummer);
-    if (d) throw new DomeinFout(`Factuur ${factuurnummer} van deze leverancier werd al ingelezen (${d.nummer})`);
+    const d = db.prepare('SELECT id, nummer FROM aankopen WHERE leverancier_id = ? AND extern_factuurnummer = ? COLLATE NOCASE').get(levId, factuurnummer);
+    if (d && !(invoer.overnemen && Number(invoer.aankoop_id) === d.id)) throw new DomeinFout(`Factuur ${factuurnummer} van deze leverancier werd al ingelezen (${d.nummer})`);
   }
   const datum = tekst(invoer.datum);
   if (datum && !/^\d{4}-\d{2}-\d{2}$/.test(datum)) throw new DomeinFout('Datum moet de vorm JJJJ-MM-DD hebben');
@@ -370,12 +406,30 @@ export function bevestig(db, invoer, bron = 'ocr') {
     if (datum) db.prepare('UPDATE aankopen SET besteld_op = ? WHERE id = ?').run(datum, ak.id);   // besteldatum van de webshop
     return ak;
   }
+  if (invoer.zonder_voorraad) {
+    // 23-12: historische factuur — voorraad al geteld: afgesloten, niets te ontvangen
+    bestel(db, ak.id);
+    db.prepare('UPDATE aankopen SET zonder_voorraad = 1, besteld_op = COALESCE(?, besteld_op) WHERE id = ?').run(datum, ak.id);
+    prijzenAlsRecentst(db, ak.id, levId, datum, regels);
+    logGebeurtenis(db, 'aankoop', ak.id, 'status', 'Afgesloten zonder voorraad (historische factuur, voorraad al geteld)');
+    return ak;
+  }
   if (invoer.meteen_ontvangen) {
     const open = leesAankoop(db, ak.id).regels.filter(r => r.openstaand > 0);
     if (open.length) ontvang(db, ak.id, open.map(r => ({ regel_id: r.id, aantal: r.openstaand })), { datum, locatie: tekst(invoer.locatie) });
     else bestel(db, ak.id);
   } else bestel(db, ak.id);
   return ak;
+}
+
+// Inkoopprijs/laatste prijs enkel bijwerken als deze factuur de recentste is
+// voor dat artikel (een oude factuur mag een nieuwere prijs niet overschrijven).
+function prijzenAlsRecentst(db, aankoopId, levId, datum, regels) {
+  for (const r of regels.filter(x => x.artikel_id && x.prijs_per_eenheid != null)) {
+    const later = db.prepare(`SELECT 1 FROM aankoop_regels ar JOIN aankopen ak ON ak.id = ar.aankoop_id
+      WHERE ar.artikel_id = ? AND ak.id <> ? AND ak.geannuleerd_op IS NULL AND ak.datum > ? LIMIT 1`).get(r.artikel_id, aankoopId, datum || '0000');
+    if (!later) werkPrijzenBij(db, r.artikel_id, levId, r.prijs_per_eenheid);
+  }
 }
 
 // Factuur koppelen aan een bestelling (25-09):
@@ -387,7 +441,7 @@ function koppelFactuur(db, aankoopId, { levId, factuurnummer, bestelnummer, rege
   const a = leesAankoop(db, aankoopId);
   if (!a) throw new DomeinFout('Aankoop niet gevonden');
   if (a.status === 'geannuleerd') throw new DomeinFout(`Aankoop ${a.nummer} is geannuleerd`);
-  if (a.extern_factuurnummer && a.extern_factuurnummer.toLowerCase() !== (factuurnummer || '').toLowerCase()) {
+  if (a.extern_factuurnummer && !invoer.overnemen && a.extern_factuurnummer.toLowerCase() !== (factuurnummer || '').toLowerCase()) {
     throw new DomeinFout(`Aankoop ${a.nummer} heeft al een factuur (${a.extern_factuurnummer})`);
   }
   if (a.leverancier_id && a.leverancier_id !== levId) throw new DomeinFout(`Aankoop ${a.nummer} is van een andere leverancier (${a.leverancier})`);
@@ -430,9 +484,14 @@ function koppelFactuur(db, aankoopId, { levId, factuurnummer, bestelnummer, rege
   const nietOpFactuur = a.regels.filter(r => !gebruikt.has(r.id)).map(r => r.weergave);
   logGebeurtenis(db, 'aankoop', aankoopId, 'gewijzigd', `Factuur ${factuurnummer || ''} gekoppeld: ${bijgewerkt} regel${bijgewerkt === 1 ? '' : 's'} bijgewerkt (prijs${a.regels.some(r => r.ontvangen > 0) ? ', ook in voorraad' : ''})`
     + `${toegevoegd ? `, ${toegevoegd} toegevoegd` : ''}${nietOpFactuur.length ? `; niet op de factuur: ${nietOpFactuur.join(', ')}` : ''}`);
-  if (invoer.meteen_ontvangen) {
+  if (invoer.zonder_voorraad) {
+    // 23-12: verschillen overgenomen uit een oude factuur: wat nog "open" zou staan, niet meer ontvangen (voorraad al geteld)
+    if (!a.besteld_op) bestel(db, aankoopId);
+    if (leesAankoop(db, aankoopId).regels.some(r => r.openstaand > 0)) db.prepare('UPDATE aankopen SET zonder_voorraad = 1 WHERE id = ?').run(aankoopId);
+  } else if (invoer.meteen_ontvangen) {
     const open = leesAankoop(db, aankoopId).regels.filter(r => r.openstaand > 0);
     if (open.length) ontvang(db, aankoopId, open.map(r => ({ regel_id: r.id, aantal: r.openstaand })), { datum, locatie: tekst(invoer.locatie) });
   } else if (!a.besteld_op) bestel(db, aankoopId);
+  if (invoer.overnemen && datum && a.datum !== datum) db.prepare('UPDATE aankopen SET datum = ? WHERE id = ?').run(datum, aankoopId);
   return { id: a.id, nummer: a.nummer, gekoppeld: true, bijgewerkt, toegevoegd, niet_op_factuur: nietOpFactuur };
 }

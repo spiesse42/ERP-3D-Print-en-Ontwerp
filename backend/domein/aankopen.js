@@ -21,7 +21,7 @@ import { boekIn, laatstePrijs } from './voorraad.js';
 import { weergaveNaam } from './artikelen.js';
 import { logGebeurtenis } from './historiek.js';
 
-export const STATUSSEN = ['concept', 'besteld', 'deels', 'ontvangen', 'geannuleerd'];
+export const STATUSSEN = ['concept', 'besteld', 'deels', 'ontvangen', 'afgesloten', 'geannuleerd'];
 
 // Een regel "moet ontvangen worden" als het een voorraadartikel of een
 // plaatshouder is. Diensten en losse kostregels (verzending) niet.
@@ -29,6 +29,7 @@ const ontvangbaar = r => r.plaatshouder_materiaal_id != null || (r.artikel_id !=
 
 export function afgeleideStatus(aankoop, regels) {
   if (aankoop.geannuleerd_op) return 'geannuleerd';
+  if (aankoop.zonder_voorraad) return 'afgesloten';   // 23-12: historische factuur, voorraad al geteld
   const te = regels.filter(ontvangbaar);
   const ontvangen = te.reduce((s, r) => s + r.ontvangen, 0);
   if (te.length && te.every(r => r.ontvangen >= r.aantal - 1e-9)) return 'ontvangen';
@@ -36,7 +37,7 @@ export function afgeleideStatus(aankoop, regels) {
   return aankoop.besteld_op ? 'besteld' : 'concept';
 }
 
-function leesRegels(db, aankoopId) {
+function leesRegels(db, aankoopId, zonderVoorraad = false) {
   return db.prepare(`
     SELECT r.*, a.type AS artikel_type, a.naam AS artikel_naam, a.eenheid,
       m.naam AS merk, mat.naam AS materiaal, k.naam AS kleur, k.hex AS kleur_hex,
@@ -62,7 +63,7 @@ function leesRegels(db, aankoopId) {
         // ontvangen maar nog niets van gebruikt (29-09): mag weg, de voorraad gaat mee terug
         wegbaar: r.ontvangen > 0 && r.verbruikt < 1e-9,
         ontvangbaar: ontvangbaar(r),
-        openstaand: ontvangbaar(r) ? rond(Math.max(r.aantal - r.ontvangen, 0)) : 0,
+        openstaand: ontvangbaar(r) && !zonderVoorraad ? rond(Math.max(r.aantal - r.ontvangen, 0)) : 0,
         subtotaal: r.prijs_per_eenheid != null ? rond(r.aantal * r.prijs_per_eenheid) : null,
       };
     });
@@ -72,7 +73,7 @@ export function leesAankoop(db, id) {
   const a = db.prepare(`SELECT ak.*, l.naam AS leverancier FROM aankopen ak
     LEFT JOIN leveranciers l ON l.id = ak.leverancier_id WHERE ak.id = ?`).get(id);
   if (!a) return null;
-  const regels = leesRegels(db, id);
+  const regels = leesRegels(db, id, !!a.zonder_voorraad);
   return {
     ...a, regels,
     status: afgeleideStatus(a, regels),
@@ -93,7 +94,7 @@ export function leesAankopen(db, { leverancierId = null, artikelId = null } = {}
     FROM aankopen ak LEFT JOIN leveranciers l ON l.id = ak.leverancier_id
     ${waar.length ? 'WHERE ' + waar.join(' AND ') : ''} ORDER BY ak.datum DESC, ak.id DESC`).all(...par);
   return koppen.map(a => {
-    const regels = leesRegels(db, a.id);
+    const regels = leesRegels(db, a.id, !!a.zonder_voorraad);
     return {
       ...a,
       status: afgeleideStatus(a, regels),
@@ -264,7 +265,11 @@ export function heropen(db, aankoopId) {
   } else if (a.status === 'besteld') {
     db.prepare('UPDATE aankopen SET besteld_op = NULL WHERE id = ?').run(aankoopId);
     logGebeurtenis(db, 'aankoop', aankoopId, 'status', 'Terug naar concept');
-  } else throw new DomeinFout('Enkel een geannuleerde of een bestelde aankoop (zonder ontvangst) kan heropend worden');
+  } else if (a.status === 'afgesloten') {
+    // 23-12: historische factuur toch nog ontvangen (bv. per vergissing zonder voorraad ingelezen)
+    db.prepare('UPDATE aankopen SET zonder_voorraad = 0 WHERE id = ?').run(aankoopId);
+    logGebeurtenis(db, 'aankoop', aankoopId, 'status', 'Heropend: niet langer "zonder voorraad", kan ontvangen worden');
+  } else throw new DomeinFout('Enkel een geannuleerde, een bestelde (zonder ontvangst) of een zonder voorraad afgesloten aankoop kan heropend worden');
 }
 
 // Filamentartikel voor een plaatshouder: merk + materiaal = prijsgroep, + kleur.
@@ -307,6 +312,7 @@ export function werkPrijzenBij(db, artikelId, leverancierId, prijs) {
 export function ontvang(db, aankoopId, lijnen, { datum = null, locatie = null } = {}) {
   const a = leesAankoop(db, aankoopId);
   if (!a) throw new DomeinFout('Aankoop niet gevonden');
+  if (a.status === 'afgesloten') throw new DomeinFout('Deze aankoop is afgesloten zonder voorraad (historische factuur): er valt niets te ontvangen.');
   if (a.status === 'geannuleerd') throw new DomeinFout('Deze aankoop is geannuleerd');
   if (!a.leverancier_id) throw new DomeinFout('Kies eerst een leverancier');
   if (!Array.isArray(lijnen) || !lijnen.length) throw new DomeinFout('Niets om te ontvangen');
