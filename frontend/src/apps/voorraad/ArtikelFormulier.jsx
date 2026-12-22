@@ -38,25 +38,37 @@ function Vinkje({ id, aan, onWijzig, children, disabled }) {
 // 03-12: een naam die al bestaat (bv. "Koper") = die kleur kiezen i.p.v. een
 // fout; nog niet toegevoegd bij Opslaan → het formulier voegt hem zelf toe (wacht).
 export const zoekKleur = (kleuren, naam) => kleuren.find(k => k.naam.trim().toLowerCase() === String(naam || '').trim().toLowerCase()) || null;
+// 23-12: kleur = Nederlands (officiële naam van de fabrikant), bv. "Zwart (Black)"
+export const kleurNaam = (basis, officieel) => { const b = String(basis || '').trim(), o = String(officieel || '').trim(); return o && o.toLowerCase() !== b.toLowerCase() ? `${b.charAt(0).toUpperCase()}${b.slice(1)} (${o})` : b ? `${b.charAt(0).toUpperCase()}${b.slice(1)}` : ''; };
+// keuzelijst gegroepeerd per Nederlandse basiskleur
+export function kleurGroepen(kleuren) {
+  const g = new Map();
+  for (const k of kleuren) { const t = k.basis || 'Nog na te kijken (Filamentcatalogus)'; g.set(t, [...(g.get(t) || []), k]); }
+  return [...g.entries()].sort(([a], [b]) => (a.startsWith('Nog') ? 1 : b.startsWith('Nog') ? -1 : a.localeCompare(b, 'nl')));
+}
 function KleurKeuze({ id, waarde, kleuren, onKies, onNieuw, wacht }) {
-  const [nieuw, zetNieuw] = useState(null);
-  const setNieuw = w => zetNieuw(n => { const v = typeof w === 'function' ? w(n) : w; if (wacht) wacht.current = v; return v; });
+  const [nieuw, zetNieuw] = useState(null);   // { basis, officieel, hex }
+  const setNieuw = w => zetNieuw(n => { const v = typeof w === 'function' ? w(n) : w; if (wacht) wacht.current = v ? { ...v, naam: kleurNaam(v.basis, v.officieel) } : null; return v; });
   const { melding } = useOmgeving();
-  const bestaat = nieuw ? zoekKleur(kleuren, nieuw.naam) : null;
+  const naam = nieuw ? kleurNaam(nieuw.basis, nieuw.officieel) : '';
+  const bestaat = nieuw ? zoekKleur(kleuren, naam) : null;
   async function voegToe() {
     if (bestaat) { onKies(String(bestaat.id)); setNieuw(null); return; }
-    try { const k = await onNieuw(nieuw.naam.trim(), nieuw.hex); onKies(String(k.id)); setNieuw(null); }
+    try { const k = await onNieuw(nieuw); onKies(String(k.id)); setNieuw(null); }
     catch (e) { melding(e.message, 'fout'); }
   }
+  const toets = e => { if (e.key === 'Enter' && nieuw.basis.trim()) voegToe(); if (e.key === 'Escape') setNieuw(null); };
   if (nieuw) {
     return (
       <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-        <input id={id} className="inp" style={{ flex: '1 1 120px' }} autoFocus placeholder="Nieuwe kleur" value={nieuw.naam}
-          onChange={e => setNieuw(n => ({ ...n, naam: e.target.value }))} onKeyDown={e => { if (e.key === 'Enter' && nieuw.naam.trim()) voegToe(); if (e.key === 'Escape') setNieuw(null); }} />
+        <input id={id} className="inp" style={{ flex: '1 1 110px' }} autoFocus placeholder="Kleur (Nederlands), bv. Zwart" aria-label="Kleur in het Nederlands" value={nieuw.basis}
+          onChange={e => setNieuw(n => ({ ...n, basis: e.target.value }))} onKeyDown={toets} />
+        <input className="inp" style={{ flex: '1 1 110px' }} placeholder="Officiële naam, bv. Black" aria-label="Officiële kleurnaam (factuur)" value={nieuw.officieel}
+          onChange={e => setNieuw(n => ({ ...n, officieel: e.target.value }))} onKeyDown={toets} />
         <input type="color" aria-label="Kleurcode" value={nieuw.hex} onChange={e => setNieuw(n => ({ ...n, hex: e.target.value }))} className="kleurkiezer" />
-        <button type="button" className="btn primary" disabled={!nieuw.naam.trim()} onClick={voegToe}>{bestaat ? 'Kiezen' : 'Toevoegen'}</button>
+        <button type="button" className="btn primary" disabled={!nieuw.basis.trim()} onClick={voegToe}>{bestaat ? 'Kiezen' : 'Toevoegen'}</button>
         <button type="button" className="btn" onClick={() => setNieuw(null)}>Annuleren</button>
-        {bestaat && <span className="sub" style={{ flexBasis: '100%' }}>"{bestaat.naam}" bestaat al: die kleur wordt gekozen.</span>}
+        <span className="sub" style={{ flexBasis: '100%' }}>{bestaat ? `"${bestaat.naam}" bestaat al: die kleur wordt gekozen.` : naam ? `Nieuwe kleur: ${naam}${nieuw.hex === '#888888' ? ' (kleurcode: standaard voor deze kleur)' : ''}` : 'Nederlandse kleur + de naam van de fabrikant (zoals op de factuur).'}</span>
       </div>
     );
   }
@@ -64,9 +76,9 @@ function KleurKeuze({ id, waarde, kleuren, onKies, onNieuw, wacht }) {
   return (
     <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
       {huidige && <Kleurstaal hex={huidige.hex} />}
-      <select id={id} className="inp" value={waarde} onChange={e => (e.target.value === '__nieuw__' ? setNieuw({ naam: '', hex: '#888888' }) : onKies(e.target.value))}>
+      <select id={id} className="inp" value={waarde} onChange={e => (e.target.value === '__nieuw__' ? setNieuw({ basis: '', officieel: '', hex: '#888888' }) : onKies(e.target.value))}>
         <option value="">Kies een kleur…</option>
-        {kleuren.map(k => <option key={k.id} value={k.id}>{k.naam}</option>)}
+        {kleurGroepen(kleuren).map(([t, l]) => <optgroup key={t} label={t}>{l.map(k => <option key={k.id} value={k.id}>{k.naam}</option>)}</optgroup>)}
         <option value="__nieuw__">+ Nieuwe kleur toevoegen</option>
       </select>
     </div>
@@ -186,7 +198,7 @@ export default function ArtikelFormulier() {
     const w = kleurWacht.current;
     if (t === 'filament' && !f.kleur_id && w?.naam?.trim()) {
       try {
-        const k = zoekKleur(kleuren || [], w.naam) || await nieuweKleur(w.naam.trim(), w.hex);
+        const k = zoekKleur(kleuren || [], w.naam) || await nieuweKleur(w);
         f = { ...f, kleur_id: String(k.id) };
         setForm(x => ({ ...x, kleur_id: String(k.id) }));
       } catch (e) { melding(e.message, 'fout'); return; }
@@ -252,7 +264,7 @@ export default function ArtikelFormulier() {
 
   async function nieuweCategorie(naam) { const c = await api.post('/voorraad/categorieen', { naam }); await herlaadCat(); return c; }
   const kleurWacht = useRef(null);   // 03-12: getypte, nog niet toegevoegde kleur
-  async function nieuweKleur(naam, hex) { const k = await api.post('/filament/kleuren', { naam, hex }); await herlaadKleuren(); return k; }
+  async function nieuweKleur({ basis, officieel, hex }) { const k = await api.post('/filament/kleuren', { basis, officieel, hex }); await herlaadKleuren(); return k; }
   async function nieuweLeverancier(naam) { const l = await api.post('/leveranciers', { naam }); await herlaadLev(); return l; }
 
   const zetRegel = (i, veld) => w => setForm(f => ({
@@ -295,10 +307,11 @@ export default function ArtikelFormulier() {
               {t === 'filament' ? (
                 <div className="filkop">
                   <div>
-                    <label htmlFor="a-groep" className="lbl">Prijsgroep (merk + type)</label>
+                    <label htmlFor="a-groep" className="lbl">Prijsgroep (merk · materiaal soort)</label>
                     <select id="a-groep" className="inp titelkeuze" value={form.filament_type_id} onChange={e => zet('filament_type_id')(e.target.value)}>
                       <option value="">Kies een prijsgroep…</option>
-                      {(groepen || []).map(g => <option key={g.id} value={g.id}>{g.merk} {g.materiaal}</option>)}
+                      {[...new Set((groepen || []).map(g => g.merk))].map(m => (
+                        <optgroup key={m} label={m}>{groepen.filter(g => g.merk === m).map(g => <option key={g.id} value={g.id}>{g.merk} {g.materiaal}</option>)}</optgroup>))}
                     </select>
                     {groepen && groepen.length === 0 && <div className="hint">Nog geen prijsgroepen. Maak er eerst een in <Link naar="/instellingen/materiaal">Instellingen → Materiaalprijzen</Link>.</div>}
                   </div>
@@ -352,7 +365,7 @@ export default function ArtikelFormulier() {
                 <Veld label="Verkoopprijs"><span className="num">{groep ? `${euro(groep.verkoopprijs_per_kg)}/kg` : '—'}</span> <span className="sub">uit de prijsgroep</span></Veld>
                 <Veld label="Rolgewicht"><span className="num">{groep ? `${aantal(groep.rolgewicht_g)} g` : '—'}</span> <span className="sub">uit de prijsgroep</span></Veld>
                 {!nieuw && <Veld label="Kostprijs"><span className="num">{art.kost_per_kg != null ? `${euro(art.kost_per_kg)}/kg` : '—'}</span> <span className="sub">{art.kost_per_kg != null ? `gemiddeld over de rollen op voorraad (${euro(art.gem_prijs)}/rol)` : 'nog geen rollen met een prijs'}</span></Veld>}
-                <p className="note">Prijsgroepen beheer je in <Link naar="/instellingen/materiaal">Instellingen → Materiaalprijzen</Link>.</p>
+                <p className="note">Prijsgroepen (prijs per kg) beheer je in <Link naar="/instellingen/materiaal">Instellingen → Materiaalprijzen</Link>; namen van merken, materialen en kleuren in <Link naar="/voorraad/filament">Voorraad → Filamentcatalogus</Link>.</p>
               </> : <>
                 {form.wordt_gekocht && (
                   <Veld label="Inkoopprijs" id="a-inkoop" hint="Incl. btw. Wordt bij elke ontvangst bijgewerkt met de laatste prijs.">

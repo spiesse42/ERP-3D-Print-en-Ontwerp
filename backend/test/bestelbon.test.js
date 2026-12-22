@@ -141,7 +141,7 @@ test('B4b. bestelmail opnieuw met lege velden → bestaande artikelen herkend (v
   // zonder leverancier (anders al "herkend" via de onthouden omschrijving)
   const v = koppel(getDb(), { ...structuredClone(JOYBUY_BESTELMAIL_LEEG), leverancier: null });
   assert.ok(v.regels.every(r => r.status === 'voorstel' && r.artikel_id), JSON.stringify(v.regels.map(r => [r.status, r.filament?.kleur_naam])));
-  assert.equal(v.regels[1].artikel.kleur, 'Textuurgrijs', '"Textuur grijs" = "Textuurgrijs"');
+  assert.equal(v.regels[1].artikel.kleur, 'Grijs (Textuurgrijs)', '"Textuur grijs" = "Textuurgrijs" (23-12: nieuwe structuur)');
 });
 
 test('B5. dezelfde factuur nog eens → geen bestelling meer (heeft al een factuur), dubbel gemeld', async () => {

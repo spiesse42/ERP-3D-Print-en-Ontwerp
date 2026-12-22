@@ -18,6 +18,7 @@
 //    aankoop (bron OCR), bijlage, productcodes onthouden, en (standaard)
 //    meteen ontvangen in voorraad.
 
+import { maakKleur, maakMateriaal, canoniekMerk } from './filamentcatalogus.js';
 import { DomeinFout, optioneelGetal, rond } from './hulp.js';
 import { leesArtikelInvoer, maakArtikel, weergaveNaam } from './artikelen.js';
 import { maakAankoop, bestel, ontvang, leesAankoop, werkPrijzenBij } from './aankopen.js';
@@ -252,11 +253,11 @@ function zoekOfMaak(db, tabel, id, naam, label, extra = null) {
   if (!n) throw new DomeinFout(`Kies of vul ${label} in`);
   const bestaand = zoekCompact(db, tabel, n);
   if (bestaand) return bestaand.id;
-  if (tabel === 'filament_kleuren') {
-    const hex = /^#[0-9a-f]{6}$/i.test(extra || '') ? extra : '#888888';
-    return Number(db.prepare('INSERT INTO filament_kleuren (naam, hex) VALUES (?,?)').run(n, hex).lastInsertRowid);
-  }
-  return Number(db.prepare(`INSERT INTO ${tabel} (naam) VALUES (?)`).run(n).lastInsertRowid);
+  // 23-12: nieuwe structuur (Anycubic · PLA Matte · Zwart (Black)); bestaat de genormaliseerde naam al, dan die
+  if (tabel === 'filament_kleuren') return maakKleur(db, { naam: n, hex: /^#[0-9a-f]{6}$/i.test(extra || '') ? extra : null }).id;
+  if (tabel === 'filament_materialen') return maakMateriaal(db, { naam: n }).id;
+  const merk = canoniekMerk(n);
+  return db.prepare('SELECT id FROM filament_merken WHERE naam = ? COLLATE NOCASE').get(merk)?.id ?? Number(db.prepare('INSERT INTO filament_merken (naam) VALUES (?)').run(merk).lastInsertRowid);
 }
 
 function artikelVoorRegel(db, r, i) {
