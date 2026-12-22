@@ -96,3 +96,27 @@ test('F3. wachtrij: meerdere bestanden, in de achtergrond gelezen, uitkomst per 
   await wachtrijKlaar();
   assert.equal(ok(await vraag('GET', '/inkoop/inlezen/wachtrij')).lijst[0].uitkomst, 'aanwezig_ok');
 });
+
+test('F4. kosten: licentie-factuur meteen afgesloten; printer = investering, apart in Financiën; inboeken in één klik', async () => {
+  const lic = { leverancier: { naam: 'Layer & Leaf' }, factuurnummer: 'LL-1', datum: '2026-11-02', totaal_incl_btw: 12,
+    regels: [{ soort: 'kost', omschrijving: 'Patreon membership november', aantal: 1, prijs_per_eenheid: 12 }] };
+  const r = await lees(lic);
+  assert.equal(r.voorstel.regels[0].kost_soort, 'licentie');
+  const ak = ok(await vraag('POST', `/inkoop/inlezen/${r.token}/bevestig`, alsBody(r.voorstel, { meteen_ontvangen: true })), 201);
+  assert.equal(ok(await vraag('GET', `/inkoop/aankopen/${ak.id}`)).status, 'afgesloten');
+  // printer → investering (ook als Gemini "artikel" zegt), via de wachtrij in één klik ingeboekt
+  const pr = { leverancier: { naam: 'Bambu Lab' }, factuurnummer: 'BL-9', datum: '2026-11-05', totaal_incl_btw: 699,
+    regels: [{ soort: 'artikel', omschrijving: 'Bambu Lab P1S 3D Printer', aantal: 1, prijs_per_eenheid: 699 }] };
+  vervangLezer(async () => structuredClone(pr));
+  const fd = new FormData(); fd.append('bestanden', new Blob(['%PDF-1.4 nep'], { type: 'application/pdf' }), 'printer.pdf');
+  await fetch(`${basis}/inkoop/inlezen/wachtrij`, { method: 'POST', body: fd });
+  await wachtrijKlaar();
+  const job = ok(await vraag('GET', '/inkoop/inlezen/wachtrij')).lijst.find(j => j.bestandsnaam === 'printer.pdf');
+  assert.equal(job.samenvatting.inboekbaar, true);
+  assert.deepEqual(job.samenvatting.kosten, ['investering']);
+  ok(await vraag('POST', `/inkoop/inlezen/wachtrij/${job.id}/inboeken`, { voorraad: false }), 201);
+  const o = ok(await vraag('GET', '/financien/overzicht?jaar=2026'));
+  assert.equal(o.totaal.investeringen, 699);
+  assert.ok(o.totaal.kosten >= 12);
+  assert.ok(o.maanden.find(m => m.maand === '2026-11').aankopen < 699, 'investering niet in de aankopen/winst');
+});
