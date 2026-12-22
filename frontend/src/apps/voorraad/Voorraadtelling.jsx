@@ -18,32 +18,27 @@ export default function Voorraadtelling() {
   const [type, setType] = useState(null);
   const [enkelVerschil, setEnkelVerschil] = useState(false);
   const [bezig, setBezig] = useState(false);
-  // 23-12: aantal rollen open / in gebruik (meteen bewaard bij verlaten van het veld)
-  const [open, setOpen] = useState({});          // artikel_id → tekst in het veld
-  const [bewaardOpen, setBewaardOpen] = useState({});   // artikel_id → { rollen_open, rol_open_op } na bewaren
+  // 23-12: aantal rollen open / in gebruik — wordt bewaard met "Telling verwerken"
+  // (na het inboeken van de getelde aantallen, zodat een nieuwe rol meteen open kan)
+  const [open, setOpen] = useState({});          // artikel_id → tekst in het veld (enkel gewijzigd)
   const invoer = useRef(null);
-  const openNu = a => bewaardOpen[a.id] || { rollen_open: a.rollen_open || 0, rol_open_op: a.rol_open_op };
-  async function bewaarOpen(a) {
-    if (!(a.id in open)) return;
-    const t = String(open[a.id]).trim();
-    if ((t === '' ? 0 : Number(t.replace(',', '.'))) === openNu(a).rollen_open) { setOpen(o => { const n = { ...o }; delete n[a.id]; return n; }); return; }
-    try {
-      const r = await api.put(`/voorraad/artikelen/${a.id}/rol-open`, { aantal: t });
-      setBewaardOpen(b => ({ ...b, [a.id]: r }));
-      setOpen(o => { const n = { ...o }; delete n[a.id]; return n; });
-    } catch (e) { melding(e.message, 'fout'); setOpen(o => { const n = { ...o }; delete n[a.id]; return n; }); }
-  }
+
 
   const artikelen = useMemo(() => (data || []).filter(a => a.type !== 'dienst'), [data]);
   const verschil = a => { const g = uitInvoer(geteld[a.id]); return g === null || Number.isNaN(g) ? null : Math.round((g - a.voorraad) * 1e4) / 1e4; };
   const ongeldig = artikelen.filter(a => { const g = uitInvoer(geteld[a.id]); return Number.isNaN(g) || (g !== null && g < 0); });
   const teBoeken = artikelen.filter(a => { const v = verschil(a); return v !== null && v !== 0 && !ongeldig.includes(a); });
-  const ingevuld = Object.values(geteld).some(v => String(v).trim() !== '');
+  // rollen open: gewijzigd t.o.v. het systeem; fout als geen geheel getal of meer dan (geteld of systeem)
+  const openGetal = a => { const t = String(open[a.id] ?? '').trim(); return t === '' ? 0 : Number(t.replace(',', '.')); };
+  const openGewijzigd = artikelen.filter(a => a.id in open && openGetal(a) !== (a.rollen_open || 0));
+  const openFout = openGewijzigd.filter(a => { const n = openGetal(a); const g = uitInvoer(geteld[a.id]); const max = g === null || Number.isNaN(g) ? a.voorraad : g; return !Number.isInteger(n) || n < 0 || n > Math.ceil(max - 1e-9); });
+  const teVerwerken = artikelen.filter(a => teBoeken.includes(a) || openGewijzigd.includes(a));
+  const ingevuld = Object.values(geteld).some(v => String(v).trim() !== '') || openGewijzigd.length > 0;
   useEffect(() => { zetVuil(ingevuld); return () => zetVuil(false); }, [ingevuld, zetVuil]);
 
   const zichtbaar = artikelen.filter(a => {
     const q = zoek.trim().toLowerCase();
-    return (!type || a.type === type) && (!enkelVerschil || teBoeken.includes(a))
+    return (!type || a.type === type) && (!enkelVerschil || teVerwerken.includes(a))
       && (!q || [a.weergave, a.categorie, a.locatie].some(v => String(v || '').toLowerCase().includes(q)));
   });
 
@@ -58,17 +53,19 @@ export default function Voorraadtelling() {
 
   async function verwerk() {
     if (ongeldig.length) { melding('Vul geldige aantallen in (getal ≥ 0) of laat het veld leeg.', 'fout'); return; }
+    if (openFout.length) { melding(`Rollen open: een geheel getal, niet meer dan het aantal rollen (${openFout.map(a => a.weergave).join(', ')}).`, 'fout'); return; }
     if (!await bevestig({
       titel: 'Telling verwerken',
-      tekst: `${teBoeken.length} artikel(en) krijgen een correctie naar het getelde aantal. Dit komt in de mutaties en in de historiek van elk artikel.`,
+      tekst: [teBoeken.length ? `${teBoeken.length} artikel(en) krijgen een correctie naar het getelde aantal (in de mutaties en de historiek).` : null, openGewijzigd.length ? `Bij ${openGewijzigd.length} artikel(en) wijzigt het aantal open rollen.` : null].filter(Boolean).join(' '),
       bevestigLabel: 'Verwerken',
     })) return;
     setBezig(true);
     try {
-      const r = await api.post('/voorraad/telling', { regels: teBoeken.map(a => ({ artikel_id: a.id, geteld: uitInvoer(geteld[a.id]) })) });
-      setGeteld({}); zetVuil(false);
+      const r = await api.post('/voorraad/telling', { regels: teVerwerken.map(a => ({ artikel_id: a.id, geteld: teBoeken.includes(a) ? uitInvoer(geteld[a.id]) : '',
+        ...(openGewijzigd.includes(a) ? { rollen_open: openGetal(a) } : {}) })) });
+      setGeteld({}); setOpen({}); zetVuil(false);
       await herlaad();
-      melding(`Telling verwerkt: ${r.aangepast.length} artikel(en) aangepast.`);
+      melding(`Telling verwerkt: ${r.aangepast.length} artikel(en) aangepast${r.open ? `, ${r.open} keer rollen open gewijzigd` : ''}.`);
     } catch (e) { melding(e.message, 'fout'); }
     finally { setBezig(false); }
   }
@@ -96,8 +93,8 @@ export default function Voorraadtelling() {
         kruimels={[{ label: 'Voorraadtelling' }]}
         zoek={zoek} onZoek={setZoek} facetten={facetten}
         acties={<>
-          <button type="button" className="btn primary" disabled={bezig || !teBoeken.length} onClick={verwerk}>Telling verwerken{teBoeken.length ? ` (${teBoeken.length})` : ''}</button>
-          {ingevuld && <button type="button" className="btn" disabled={bezig} onClick={() => setGeteld({})}>Wissen</button>}
+          <button type="button" className="btn primary" disabled={bezig || !teVerwerken.length} onClick={verwerk}>Telling verwerken{teVerwerken.length ? ` (${teVerwerken.length})` : ''}</button>
+          {ingevuld && <button type="button" className="btn" disabled={bezig} onClick={() => { setGeteld({}); setOpen({}); }}>Wissen</button>}
           <a className="btn" href={`${BASE}/voorraad/telling.xlsx`} download title="Lijst van alle artikels met de voorraad volgens het systeem en een lege kolom Geteld, om af te drukken of in te vullen">Tellingslijst (Excel)</a>
           <label className="btn" htmlFor="telling-inlezen" title="De ingevulde tellingslijst terug inlezen: de getelde aantallen komen hieronder, daarna nakijken en verwerken">{bezig ? 'Bezig…' : 'Telling inlezen…'}</label>
           <input ref={invoer} id="telling-inlezen" type="file" className="sr-only" accept=".xlsx" disabled={bezig} onChange={e => leesIn(e.target.files?.[0])} />
@@ -125,7 +122,7 @@ export default function Voorraadtelling() {
                   <span className="art">{a.type === 'filament'
                     ? <span className="artnaam"><Kleurstaal hex={a.kleur_hex} /><b>{a.materiaal} · {a.kleur}</b></span>
                     : <ArtikelNaam a={a} />}
-                    <span className="sub">{[a.categorie, a.locatie, a.type === 'filament' && openNu(a).rollen_open > 0 && openNu(a).rol_open_op ? `${openNu(a).rollen_open} open sinds ${datum(openNu(a).rol_open_op)}` : null].filter(Boolean).join(' · ') || ' '}</span></span>
+                    <span className="sub">{[a.categorie, a.locatie, a.type === 'filament' && a.rollen_open > 0 && a.rol_open_op ? `${a.rollen_open} open sinds ${datum(a.rol_open_op)}` : null].filter(Boolean).join(' · ') || ' '}</span></span>
                   <span className="r num sys">{aantal(a.voorraad)} <span className="sub">{eenheid(a.voorraad, a.eenheid)}</span></span>
                   <span className="r">
                     <label className="sr-only" htmlFor={`t-${a.id}`}>Geteld: {a.weergave}</label>
@@ -133,16 +130,15 @@ export default function Voorraadtelling() {
                       value={geteld[a.id] ?? ''} onChange={e => setGeteld(g => ({ ...g, [a.id]: e.target.value }))} />
                   </span>
                   <span className={`r num vs ${v > 0 ? 'plus' : v < 0 ? 'min' : ''}`}>{v === null || fout2 ? '' : v === 0 ? '✓' : `${v > 0 ? '+' : '−'}${aantal(Math.abs(v))}`}</span>
-                  <span className="c">{a.type === 'filament' && <input className="inp num" inputMode="numeric" aria-label={`Rollen open: ${a.weergave}`} placeholder="0"
-                    value={a.id in open ? open[a.id] : (openNu(a).rollen_open || '')} onChange={e => setOpen(o => ({ ...o, [a.id]: e.target.value }))}
-                    onBlur={() => bewaarOpen(a)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />}</span>
+                  <span className="c">{a.type === 'filament' && <input className={`inp num${openFout.includes(a) ? ' fout' : openGewijzigd.includes(a) ? ' gewijzigd' : ''}`} inputMode="numeric" aria-label={`Rollen open: ${a.weergave}`} placeholder="0"
+                    value={a.id in open ? open[a.id] : (a.rollen_open || '')} onChange={e => setOpen(o => ({ ...o, [a.id]: e.target.value }))} />}</span>
                 </div>
               );
             })}
             </div>)}
             {zichtbaar.length === 0 && <div className="leeg">Niets gevonden.</div>}
           </div>
-          <p className="note" style={{ margin: 0 }}>Leeg laten = niet geteld, er verandert niets. Meer dan het systeem: er komt een partij bij aan de laatst gekende prijs. Minder: er gaat af van de oudste partij (FIFO). "Open" = hoeveel van die rollen aangebroken / in gebruik zijn; wordt meteen bewaard (los van de telling) en telt één af als je een rol leegmeldt.</p>
+          <p className="note" style={{ margin: 0 }}>Leeg laten = niet geteld, er verandert niets. Meer dan het systeem: er komt een partij bij aan de laatst gekende prijs. Minder: er gaat af van de oudste partij (FIFO). "Open" = hoeveel van die rollen aangebroken / in gebruik zijn; wordt bewaard met "Telling verwerken" (na de getelde aantallen) en telt één af als je een rol leegmeldt.</p>
         </div>
       )}
     </>

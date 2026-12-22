@@ -761,3 +761,4 @@ fieldset.regeleditor:disabled .filkeuze-pijl { display:none; }
 .trij .c { text-align:center; }
 .trij .c input { text-align:center; }
 .trij.groep { display:block; background:var(--sunken); font-weight:700; font-size:13px; padding:6px 16px; }
+.trij .c input.gewijzigd { font-weight:700; color:var(--accent-deep, var(--accent)); }
