@@ -66,7 +66,8 @@ export function rolLeeg(db, printer, artikelId) {
     throw new DomeinFout(`Er staat geen volle rol ${weergaveNaam(a)} in voorraad (${String(voorraadVan(db, a.id)).replace('.', ',')}). Boek eerst de ontvangst of corrigeer de voorraad.`);
   }
   boekUit(db, { artikelId: a.id, aantal: 1, reden: 'gebruik', bronType: 'printer', bronId: printer.id, notitie: `Rol leeggemeld op ${printer.naam}` });
-  db.prepare('UPDATE artikelen SET rol_open_op = NULL WHERE id = ?').run(a.id);   // 23-12: open rol is op
+  // 23-12: de lege rol was een open rol: één open rol minder
+  db.prepare(`UPDATE artikelen SET rollen_open = MAX(rollen_open - 1, 0), rol_open_op = CASE WHEN rollen_open <= 1 THEN NULL ELSE rol_open_op END WHERE id = ?`).run(a.id);
   return { filament: weergaveNaam(a), voorraad: voorraadVan(db, a.id) };
 }
 
@@ -83,6 +84,8 @@ export function rolLeegOngedaan(db, mutatieId) {
     if (m.partij_id) terug.run(-m.aantal, m.partij_id);
     mut.run(m.artikel_id, m.partij_id, -m.aantal, 'correctie', 'rol_leeg_ongedaan', eerste.id, 'Leegmelding ongedaan gemaakt');
   }
+  // 23-12: de rol is terug, en ze was open
+  db.prepare(`UPDATE artikelen SET rollen_open = rollen_open + 1, rol_open_op = COALESCE(rol_open_op, date('now')) WHERE id = ?`).run(eerste.artikel_id);
 }
 
 // Te bestellen → Printopdracht maken (zelf geprint artikel).
