@@ -4,6 +4,7 @@ import { useData } from '../../schil/useData.js';
 import { useOmgeving } from '../../schil/Omgeving.jsx';
 import { ControlePaneel, Laden, Fout } from '../../schil/Weergaven.jsx';
 import { Link } from '../../schil/Schil.jsx';
+import PrijsInvullen from '../../components/PrijsInvullen.jsx';
 import { euro, aantal, naarInvoer, uitInvoer, datum as fmtDatum } from '../../lib/formaat.js';
 
 // 23-12: voorraadlijst op 31/12 voor de boekhouder: grondstoffen tegen
@@ -20,7 +21,7 @@ export default function Voorraadlijst() {
   const [bezig, setBezig] = useState(false);
   const pctGetal = uitInvoer(pct);
   const pad = `/voorraad/voorraadlijst?datum=${datum}&open_pct=${Number.isFinite(pctGetal) ? pctGetal : 50}&uitgesloten=${uit.join(',')}`;
-  const { data: l, fout, laden } = useData(/^\d{4}-\d{2}-\d{2}$/.test(datum) ? pad : null);
+  const { data: l, fout, laden, herlaad } = useData(/^\d{4}-\d{2}-\d{2}$/.test(datum) ? pad : null);
   const { data: vast, herlaad: herlaadVast } = useData('/voorraad/voorraadlijsten');
   const jaar = datum.slice(0, 4);
   const bestaand = (vast || []).find(v => String(v.jaar) === jaar);
@@ -84,8 +85,8 @@ export default function Voorraadlijst() {
         {l?.waarschuwingen?.later_gemaakt && <div className="waarschuwing" style={{ marginTop: 10 }}>Je maakt deze lijst na de datum: het aantal <b>open rollen</b> is de stand van vandaag. Pas het per rol aan als dat op {fmtDatum(datum)} anders was.</div>}
         {!!l?.waarschuwingen?.zonder_prijs?.length && (
           <div className="waarschuwing" style={{ marginTop: 10 }}>
-            <b>{l.waarschuwingen.zonder_prijs.length} artikel(en) zonder aankoopprijs</b> — die tellen als € 0. Vul de prijs aan (Voorraad → artikel → partijen, of lees de factuur in):
-            <ul style={{ margin: '4px 0 0 18px' }}>{l.waarschuwingen.zonder_prijs.map(x => <li key={x.artikel_id}><Link naar={`/voorraad/artikelen/${x.artikel_id}`}>{x.omschrijving}</Link> <span className="sub">({aantal(x.aantal)} zonder prijs)</span></li>)}</ul>
+            <b>{l.waarschuwingen.zonder_prijs.length} artikel(en) zonder aankoopprijs</b> — die tellen als € 0. Vul de prijs per rol of stuk incl. btw hier in:
+            <ul style={{ margin: '4px 0 0 18px' }}>{l.waarschuwingen.zonder_prijs.map(x => <li key={x.artikel_id} style={{ margin: '4px 0' }}><Link naar={`/voorraad/artikelen/${x.artikel_id}`}>{x.omschrijving}</Link> <span className="sub">({aantal(x.aantal)} zonder prijs)</span> <PrijsInvullen artikelId={x.artikel_id} label={`Prijs ${x.omschrijving}`} onKlaar={herlaad} /></li>)}</ul>
           </div>
         )}
 

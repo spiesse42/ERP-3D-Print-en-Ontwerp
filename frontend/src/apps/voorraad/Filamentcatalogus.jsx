@@ -6,6 +6,7 @@ import { ControlePaneel, Laden, Fout, Tabs } from '../../schil/Weergaven.jsx';
 import { Link } from '../../schil/Schil.jsx';
 import { Kleurbol } from '../../components/FilamentKeuze.jsx';
 import { aantal } from '../../lib/formaat.js';
+import PrijsInvullen from '../../components/PrijsInvullen.jsx';
 
 // 22-12: één beheerplek voor de filamentcatalogus. Merk · materiaal · soort
 // (zoals 3dfilamentprofiles.com: Anycubic · PLA · Matte) en kleuren als
@@ -228,7 +229,9 @@ function Nazicht({ data, setTab, onSamen, herlaad }) {
       {!!data.dubbels.length && <p className="note">Zelfde merk, materiaal en basiskleur. Is het dezelfde rol? "Opnemen in…" brengt voorraad, aankopen, mutaties en gebruik samen in het andere artikel. Verschillende kleuren of producten? Kies "Geen dubbel: aparte kleuren", dan verdwijnt de groep uit deze lijst.</p>}
       {!!n.zonder_prijs.length && <>
         <h4 className="tussenkop">Rollen zonder aankoopprijs</h4>
-        <ul>{n.zonder_prijs.map(a => <li key={a.id}><Link naar={`/voorraad/artikelen/${a.id}`}>{a.weergave}</Link> <span className="sub">({a.rollen} partij{a.rollen === 1 ? '' : 'en'})</span></li>)}</ul>
+        <p className="sub" style={{ marginTop: 0 }}>Vul de aankoopprijs per rol of stuk in, incl. btw (zoals op de factuur). Ze komt bij de partijen zonder prijs en, als die bij een aankoop horen, ook op die aankoopregel.</p>
+        <ul className="fc-punten">{n.zonder_prijs.map(a => <li key={a.id} style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}><Link naar={`/voorraad/artikelen/${a.id}`}>{a.weergave}</Link> <span className="sub">({a.rollen} partij{a.rollen === 1 ? '' : 'en'})</span>
+          <PrijsInvullen artikelId={a.id} label={`Prijs ${a.weergave}`} onKlaar={herlaad} /></li>)}</ul>
       </>}
     </div>
   );

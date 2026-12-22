@@ -248,6 +248,35 @@ r.delete('/artikelen/:id', (req, res) => {
 });
 
 // ── Partijen en boekingen ────────────────────────────────────────────────
+// 23-12: aankoopprijs van een partij aanpassen (bv. ontbrekende prijs). Hangt de partij aan een
+// aankoopregel zonder prijs, dan krijgt die regel dezelfde prijs (aankoop en voorraad kloppen samen).
+function zetPartijPrijs(db, partij, prijs) {
+  const oud = partij.prijs_per_eenheid;
+  db.prepare('UPDATE voorraad_partijen SET prijs_per_eenheid = ? WHERE id = ?').run(prijs, partij.id);
+  if (partij.aankoop_regel_id) db.prepare('UPDATE aankoop_regels SET prijs_per_eenheid = ? WHERE id = ? AND prijs_per_eenheid IS NULL').run(prijs, partij.aankoop_regel_id);
+  const f = v => (v == null ? 'geen' : `€ ${String(v).replace('.', ',')}`);
+  logGebeurtenis(db, 'artikel', partij.artikel_id, 'gewijzigd', `Aankoopprijs partij van ${partij.ontvangen_op}: ${f(oud)} → ${f(prijs)}`);
+}
+const leesPrijs = w => {
+  const p = typeof w === 'number' ? w : parseFloat(String(w ?? '').replace(',', '.'));
+  if (!Number.isFinite(p) || p < 0) throw new DomeinFout('Prijs: een getal ≥ 0 (incl. btw).');
+  return Math.round(p * 10000) / 10000;
+};
+r.put('/partijen/:id/prijs', metFouten((req, res) => {
+  const db = getDb();
+  const p = db.prepare('SELECT * FROM voorraad_partijen WHERE id = ?').get(Number(req.params.id));
+  if (!p) return res.status(404).json({ error: 'Partij niet gevonden' });
+  db.transaction(() => zetPartijPrijs(db, p, leesPrijs(req.body?.prijs)))();
+  res.json({ ok: true });
+}));
+// alle partijen van een artikel zonder prijs in één keer aanvullen
+r.put('/artikelen/:id/prijs-aanvullen', metFouten((req, res) => {
+  const db = getDb();
+  const prijs = leesPrijs(req.body?.prijs);
+  const l = db.prepare('SELECT * FROM voorraad_partijen WHERE artikel_id = ? AND prijs_per_eenheid IS NULL').all(idVan(req));
+  db.transaction(() => l.forEach(p => zetPartijPrijs(db, p, prijs)))();
+  res.json({ aangevuld: l.length });
+}));
 r.get('/artikelen/:id/partijen', metFouten((req, res) => {
   // herkomst: aankoop, of (stap 6c) de printopdracht/het dossier dat de stuks maakte
   res.json(getDb().prepare(`SELECT p.*, ak.nummer AS aankoop_nummer, ak.id AS aankoop_id, pd.dossier_id AS productie_dossier_id, pd.dossier_nummer AS productie_dossier_nummer
