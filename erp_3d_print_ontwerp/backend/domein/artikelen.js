@@ -21,6 +21,7 @@ export const TYPES = ['filament', 'artikel', 'dienst'];
 const SELECT = `
   SELECT a.*,
     m.naam AS merk, mat.naam AS materiaal, k.naam AS kleur, k.hex AS kleur_hex,
+    mat.basis AS mat_basis, mat.soort AS mat_soort, k.basis AS kleur_basis, k.officieel AS kleur_officieel,
     ft.verkoopprijs_per_kg, ft.rolgewicht_g, ft.min_rollen, ft.max_rollen,
     COALESCE(v.voorraad, 0) AS voorraad, v.waarde, v.met_prijs, v.partijen,
     COALESCE(b.besteld, 0) AS besteld, COALESCE(pr.in_productie, 0) AS in_productie,

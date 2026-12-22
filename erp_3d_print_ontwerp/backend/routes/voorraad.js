@@ -146,6 +146,17 @@ r.put('/artikelen/:id', metFouten((req, res) => {
 // Mee: eigenschappen, prijzen, printprofiel, onderdelen, leveranciers en de
 // webshopgegevens (tekst, kleuren, vinkjes; verborgen). Niet mee: voorraad,
 // bewegingen, foto's/bestanden, Sanity-koppeling, slug en historiek.
+// 23-12: rol open / in gebruik (Voorraadtelling) — body { open: true|false }
+r.put('/artikelen/:id/rol-open', metFouten((req, res) => {
+  const db = getDb();
+  const a = db.prepare('SELECT id, type, rol_open_op FROM artikelen WHERE id = ?').get(Number(req.params.id));
+  if (!a) return res.status(404).json({ error: 'Artikel niet gevonden' });
+  if (a.type !== 'filament') throw new DomeinFout('Enkel bij filament.');
+  const open = !!req.body?.open;
+  db.prepare(`UPDATE artikelen SET rol_open_op = ${open ? "COALESCE(rol_open_op, date('now'))" : 'NULL'} WHERE id = ?`).run(a.id);
+  if (open !== !!a.rol_open_op) logGebeurtenis(db, 'artikel', a.id, 'gewijzigd', open ? 'Rol open / in gebruik' : 'Geen rol meer open');
+  res.json({ id: a.id, rol_open_op: db.prepare('SELECT rol_open_op FROM artikelen WHERE id = ?').get(a.id).rol_open_op });
+}));
 r.post('/artikelen/:id/kopie', metFouten((req, res) => {
   const db = getDb();
   const id = idVan(req);
