@@ -146,6 +146,35 @@ export function catalogus(db) {
   };
 }
 
+// ── aanmaken in de nieuwe structuur (23-12) ─────────────────────────────
+// Geeft { id, naam, …, bestond } terug: bestaat de (samengestelde) naam al,
+// dan die. Gebruikt door de keuzelijsten en door factuur inlezen.
+export function maakMateriaal(db, { naam, basis, soort } = {}) {
+  const getypt = tekst(naam);
+  const v = tekst(basis) ? { basis: tekst(basis), soort: tekst(soort) || null } : voorstelMateriaal(getypt) || { basis: getypt, soort: null };
+  if (!v.basis) throw new DomeinFout('Materiaal is verplicht (bv. PLA, PETG, ASA)');
+  const n = materiaalNaam(v.basis, v.soort);
+  const b = db.prepare('SELECT id, naam, basis, soort FROM filament_materialen WHERE naam = ? COLLATE NOCASE').get(n);
+  if (b) return { ...b, bestond: true };
+  const id = Number(db.prepare('INSERT INTO filament_materialen (naam, basis, soort) VALUES (?,?,?)').run(n, v.basis, v.soort).lastInsertRowid);
+  return { id, naam: n, basis: v.basis, soort: v.soort, bestond: false };
+}
+export function maakKleur(db, { naam, basis, officieel, hex } = {}) {
+  const getypt = tekst(naam);
+  const v = tekst(basis) ? { basis: tekst(basis), officieel: tekst(officieel) || null } : voorstelKleur(getypt) || { basis: getypt, officieel: null };
+  if (!v.basis) throw new DomeinFout('Kleurnaam is verplicht');
+  let h = tekst(hex);
+  if (h && !/^#[0-9a-f]{6}$/i.test(h)) throw new DomeinFout('Kleurcode moet een geldige hex-code zijn, bv. #FF8800');
+  const b0 = cap(v.basis);
+  if (!h || ['#888888', '#c9c2b2'].includes(h.toLowerCase())) h = standaardHex(b0) || h || '#888888';
+  const n = kleurNaam(b0, v.officieel);
+  const b = db.prepare('SELECT id, naam, hex, basis, officieel FROM filament_kleuren WHERE naam = ? COLLATE NOCASE').get(n);
+  if (b) return { ...b, bestond: true };
+  const id = Number(db.prepare('INSERT INTO filament_kleuren (naam, hex, basis, officieel) VALUES (?,?,?,?)').run(n, h, b0, v.officieel).lastInsertRowid);
+  return { id, naam: n, hex: h, basis: b0, officieel: v.officieel, bestond: false };
+}
+export const canoniekMerk = naam => MERKEN.find(c => c.toLowerCase() === tekst(naam).toLowerCase()) || tekst(naam);
+
 // ── geen dubbel (bevestigd) ─────────────────────────────────────────────
 const GEEN_DUBBEL = 'filament_geen_dubbel';   // instelling: ["12-58", …] (artikel-id's, kleinste eerst)
 export function geenDubbel(db) {
