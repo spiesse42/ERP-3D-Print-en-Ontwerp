@@ -2,6 +2,7 @@
 // /api/voorraad — artikelen, boekingen, mutaties, te bestellen, telling,
 // categorieën (stap 3a)
 // ═══════════════════════════════════════════════════════════════════════
+import { berekenVoorraadlijst, vastleggen, leesVastgelegd, lijstVastgelegd, wisVastgelegd, voorraadlijstExcel } from '../domein/voorraadlijst.js';
 import { Router } from 'express';
 import { getDb } from '../db/index.js';
 import { DomeinFout, isFkFout, isUniekFout, rond } from '../domein/hulp.js';
@@ -363,6 +364,29 @@ r.post('/telling', metFouten((req, res) => {
     return aangepast;
   })();
   res.json({ aangepast: uit, open });
+}));
+
+// ── Voorraadlijst 31/12 voor de boekhouder (23-12) ──────────────────────
+const lijstInvoer = q => ({ datum: q.datum, open_pct: q.open_pct ?? 50,
+  uitgesloten: Array.isArray(q.uitgesloten) ? q.uitgesloten : String(q.uitgesloten || '').split(',').filter(Boolean),
+  open: typeof q.open === 'object' && q.open ? q.open : {} });
+r.get('/voorraadlijst', metFouten((req, res) => res.json(berekenVoorraadlijst(getDb(), lijstInvoer(req.query)))));
+r.get('/voorraadlijsten', metFouten((req, res) => res.json(lijstVastgelegd(getDb()))));
+r.post('/voorraadlijst', metFouten((req, res) => { const db = getDb(); res.status(201).json(db.transaction(() => vastleggen(db, lijstInvoer(req.body || {})))()); }));
+r.delete('/voorraadlijsten/:jaar', metFouten((req, res) => { wisVastgelegd(getDb(), req.params.jaar); res.json({ ok: true }); }));
+const stuurXlsx = (res, buf, naam) => { res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); res.set('Content-Disposition', `attachment; filename="${naam}"`); res.send(buf); };
+// vastgelegde lijst van een jaar, in het formaat van de boekhouder
+r.get('/voorraadlijsten/:jaar/excel', metFouten(async (req, res) => {
+  const db = getDb();
+  const l = leesVastgelegd(db, req.params.jaar);
+  if (!l) throw new DomeinFout(`Nog geen voorraadlijst vastgelegd voor ${req.params.jaar}.`);
+  stuurXlsx(res, await voorraadlijstExcel(db, l), `Voorraadlijst_${l.datum.split('-').reverse().join('.')}_incl_BTW.xlsx`);
+}));
+// nog niet vastgelegd: de lijst zoals ze nu op het scherm staat
+r.post('/voorraadlijst/excel', metFouten(async (req, res) => {
+  const db = getDb();
+  const l = berekenVoorraadlijst(db, lijstInvoer(req.body || {}));
+  stuurXlsx(res, await voorraadlijstExcel(db, l), `Voorraadlijst_${l.datum.split('-').reverse().join('.')}_incl_BTW.xlsx`);
 }));
 
 // ── Categorieën (vrije boom) ─────────────────────────────────────────────

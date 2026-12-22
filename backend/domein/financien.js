@@ -23,6 +23,7 @@ import { leesRegelsVan } from './dossiers.js';
 import { berekenMetDb } from './berekening.js';
 import { kostDetail } from '../productie/opdrachten.js';
 import { telOpbouw } from '../productie/kost.js';
+import { voorraadwijziging } from './voorraadlijst.js';
 
 const r2 = v => Math.round((v || 0) * 100) / 100;
 
@@ -100,7 +101,9 @@ export function jaarOverzicht(db, jaar) {
   const gr = marges(db, jaar).rijen.filter(x => x.afgerekend_soort === 'gratis');
   const gratis = { aantal: gr.length, waarde: r2(gr.reduce((t, x) => t + (x.waarde || 0), 0)), kost: r2(gr.reduce((t, x) => t + x.kost, 0)),
     arbeid: r2(gr.reduce((t, x) => t + x.arbeid, 0)), onvolledig: gr.some(x => x.onvolledig) };
-  return { jaar: Number(jaar), jaren: beschikbareJaren(db), maanden: rijen, totaal: { ...totaal, winst }, gratis, drempels: drempels(db, Number(jaar), { omzet: totaal.omzet, winst }) };
+  // 23-12: voorraad grondstoffen (vastgelegde voorraadlijsten 31/12): enkel wat verbruikt is, is kost
+  const voorraad = voorraadwijziging(db, jaar);
+  return { jaar: Number(jaar), jaren: beschikbareJaren(db), maanden: rijen, totaal: { ...totaal, winst, winst_na_voorraad: voorraad ? r2(winst + voorraad.wijziging) : null }, voorraad, gratis, drempels: drempels(db, Number(jaar), { omzet: totaal.omzet, winst: voorraad ? r2(winst + voorraad.wijziging) : winst }) };
 }
 
 const KLANTNAAM = `CASE WHEN k.type = 'zakelijk' AND NULLIF(k.bedrijfsnaam,'') IS NOT NULL THEN k.bedrijfsnaam
