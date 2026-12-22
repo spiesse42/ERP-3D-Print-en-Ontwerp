@@ -81,7 +81,12 @@ function zoekCompact(db, tabel, naam) {
   const exact = zoekOpNaam(db, tabel, naam);
   if (exact || !tekst(naam)) return exact;
   const c = compact(naam);
-  return c ? db.prepare(`SELECT id, naam FROM ${tabel}`).all().find(x => compact(x.naam) === c) ?? null : null;
+  if (!c) return null;
+  const hit = db.prepare(`SELECT id, naam FROM ${tabel}`).all().find(x => compact(x.naam) === c);
+  if (hit || tabel !== 'filament_kleuren') return hit ?? null;
+  // 22-12: kleuren heten "Zwart (Black)": de factuur zegt "Black" → officiële naam
+  const off = db.prepare('SELECT id, naam, officieel FROM filament_kleuren WHERE officieel IS NOT NULL').all().filter(x => compact(x.officieel) === c);
+  return off.length === 1 ? { id: off[0].id, naam: off[0].naam } : null;
 }
 
 export function vulAanUitOmschrijving(db, regels) {

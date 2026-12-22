@@ -7,7 +7,8 @@
 
 import { Router } from 'express';
 import { getDb } from '../db/index.js';
-import { isFkFout as isConstraintError, isUniekFout } from '../domein/hulp.js';
+import { isFkFout as isConstraintError, isUniekFout, DomeinFout } from '../domein/hulp.js';
+import { catalogus, zetMerk, zetMateriaal, zetKleur, wis, voegMerkSamen, voegMateriaalSamen, voegKleurSamen, voegArtikelSamen, voegPrijsgroepSamen, pasVoorstellenToe, opProef } from '../domein/filamentcatalogus.js';
 
 const r = Router();
 
@@ -170,5 +171,32 @@ r.delete('/types/:id', (req, res) => {
     res.status(500).json({ error: e.message });
   }
 });
+
+// ── Filamentcatalogus (22-12): één beheerplek ───────────────────────────
+const fout = (res, e) => res.status(e.status || (e instanceof DomeinFout ? 400 : 500)).json({ error: e.message });
+const doe = fn => (req, res) => { try { res.json(fn(getDb(), req) ?? { ok: true }); } catch (e) { fout(res, e); } };
+r.get('/catalogus', doe(db => catalogus(db)));
+// alle voorstellen van een lijst toepassen (body: { lijst, proef })
+r.post('/catalogus/voorstellen', doe((db, req) => {
+  const f = () => pasVoorstellenToe(db, req.body?.lijst);
+  return req.body?.proef ? { proef: true, ...opProef(db, f) } : db.transaction(f)();
+}));
+r.put('/merken/:id', doe((db, req) => db.transaction(() => zetMerk(db, req.params.id, req.body || {}))()));
+r.put('/materialen/:id', doe((db, req) => db.transaction(() => zetMateriaal(db, req.params.id, req.body || {}))()));
+r.put('/kleuren/:id', doe((db, req) => db.transaction(() => zetKleur(db, req.params.id, req.body || {}))()));
+for (const lijst of ['merken', 'materialen', 'kleuren']) r.delete(`/${lijst}/:id`, doe((db, req) => wis(db, lijst, req.params.id)));
+// body: { naar, proef } — proef = enkel tonen wat er zou gebeuren
+const SAMEN = { merken: voegMerkSamen, materialen: voegMateriaalSamen, kleuren: voegKleurSamen, artikelen: voegArtikelSamen,
+  prijsgroepen: (db, van, naar) => { if (van === naar) throw new DomeinFout('Kies een andere prijsgroep.'); return voegPrijsgroepSamen(db, van, naar); } };
+r.post('/:lijst/:id/samenvoegen', doe((db, req) => {
+  const f = SAMEN[req.params.lijst];
+  if (!f) throw new DomeinFout('Onbekende lijst');
+  const naar = Number(req.body?.naar);
+  if (!naar) throw new DomeinFout('Kies waarin het moet opgaan.');
+  const uitvoeren = () => f(db, Number(req.params.id), naar);
+  if (req.body?.proef) return { proef: true, ...opProef(db, uitvoeren) };
+  const v = db.transaction(uitvoeren)();
+  return v;
+}));
 
 export default r;
