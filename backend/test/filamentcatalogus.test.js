@@ -102,3 +102,20 @@ test('C5. voorstellen toepassen geeft grijze kleuren een standaardkleurcode', as
   assert.equal(r.naam, 'Rood (Fire Engine Red)');
   assert.equal(r.hex, '#d32f2f');
 });
+
+test('C6. geen dubbel bevestigen en rol open aanvinken', async () => {
+  const t = groep('CaiLab', 'PLA+');
+  const a = artikel(t, 'Rood'), b = artikel(t, 'Robijnrood');
+  const voor = (await vraag('GET', '/filament/catalogus')).data;
+  assert.ok(voor.dubbels.some(g => g.some(x => x.id === a) && g.some(x => x.id === b)));
+  assert.equal((await vraag('POST', '/filament/catalogus/geen-dubbel', { ids: [a, b] })).status, 200);
+  const na = (await vraag('GET', '/filament/catalogus')).data;
+  assert.ok(!na.dubbels.some(g => g.some(x => x.id === a) && g.some(x => x.id === b)), 'niet meer gemeld');
+  const o = await vraag('PUT', `/voorraad/artikelen/${a}/rol-open`, { open: true });
+  assert.equal(o.status, 200, JSON.stringify(o.data));
+  assert.ok(o.data.rol_open_op);
+  const l = (await vraag('GET', '/voorraad/artikelen')).data.find(x => x.id === a);
+  assert.ok(l.rol_open_op);
+  assert.equal(l.kleur_basis, 'Rood');
+  assert.equal((await vraag('PUT', `/voorraad/artikelen/${a}/rol-open`, { open: false })).data.rol_open_op, null);
+});

@@ -123,7 +123,10 @@ export function catalogus(db) {
   const off = a => (a.kleur_basis ? kleuren.find(k => k.id === a.kleur_id)?.officieel : voorstelKleur(a.kleur)?.officieel) || null;
   // enkel echte (Engelse) fabrieksnamen tellen; "Robijnrood" of "Textuur Grijs" kan dezelfde rol zijn
   const verdacht = (a, b) => { const x = off(a), y = off(b); return !(x && y && x.toLowerCase() !== y.toLowerCase() && !nlIn(x) && !nlIn(y)); };
-  const dubbels = [...groepen.values()].filter(g => g.some((a, i) => g.slice(i + 1).some(b => verdacht(a, b))));
+  // 23-12: door David bevestigd als aparte kleuren/producten → niet meer melden
+  const apart = new Set(geenDubbel(db));
+  const paar = (a, b) => [a.id, b.id].sort((x, y) => x - y).join('-');
+  const dubbels = [...groepen.values()].filter(g => g.some((a, i) => g.slice(i + 1).some(b => verdacht(a, b) && !apart.has(paar(a, b)))));
   const prijsgroepen = db.prepare(`SELECT t.id, t.merk_id, t.materiaal_id, m.naam merk, ma.naam materiaal FROM filament_types t JOIN filament_merken m ON m.id = t.merk_id
     JOIN filament_materialen ma ON ma.id = t.materiaal_id ORDER BY m.naam COLLATE NOCASE, ma.naam COLLATE NOCASE`).all()
     .map(t => { const l = artikelen.filter(a => a.filament_type_id === t.id); return { ...t, artikelen: l.length, voorraad: som(l) }; });
@@ -141,6 +144,19 @@ export function catalogus(db) {
       zonder_prijs: artikelen.filter(a => a.zonder_prijs).map(a => ({ id: a.id, weergave: a.weergave, rollen: a.zonder_prijs })),
     },
   };
+}
+
+// ── geen dubbel (bevestigd) ─────────────────────────────────────────────
+const GEEN_DUBBEL = 'filament_geen_dubbel';   // instelling: ["12-58", …] (artikel-id's, kleinste eerst)
+export function geenDubbel(db) {
+  try { return JSON.parse(db.prepare('SELECT waarde FROM instellingen WHERE sleutel = ?').get(GEEN_DUBBEL)?.waarde || '[]'); } catch { return []; }
+}
+export function bevestigGeenDubbel(db, ids) {
+  const l = [...new Set((ids || []).map(Number).filter(Boolean))];
+  if (l.length < 2) throw new DomeinFout('Kies minstens twee artikelen.');
+  const s = new Set(geenDubbel(db));
+  for (let i = 0; i < l.length; i++) for (let j = i + 1; j < l.length; j++) s.add([l[i], l[j]].sort((x, y) => x - y).join('-'));
+  db.prepare('INSERT INTO instellingen (sleutel, waarde) VALUES (?, ?) ON CONFLICT(sleutel) DO UPDATE SET waarde = excluded.waarde').run(GEEN_DUBBEL, JSON.stringify([...s]));
 }
 
 // ── hernoemen ───────────────────────────────────────────────────────────

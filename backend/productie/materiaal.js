@@ -66,6 +66,7 @@ export function rolLeeg(db, printer, artikelId) {
     throw new DomeinFout(`Er staat geen volle rol ${weergaveNaam(a)} in voorraad (${String(voorraadVan(db, a.id)).replace('.', ',')}). Boek eerst de ontvangst of corrigeer de voorraad.`);
   }
   boekUit(db, { artikelId: a.id, aantal: 1, reden: 'gebruik', bronType: 'printer', bronId: printer.id, notitie: `Rol leeggemeld op ${printer.naam}` });
+  db.prepare('UPDATE artikelen SET rol_open_op = NULL WHERE id = ?').run(a.id);   // 23-12: open rol is op
   return { filament: weergaveNaam(a), voorraad: voorraadVan(db, a.id) };
 }
 
