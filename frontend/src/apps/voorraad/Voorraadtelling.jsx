@@ -114,7 +114,7 @@ export default function Voorraadtelling() {
       ) : (
         <div className="page">
           <div className="panel telling">
-            <div className="trij kop" aria-hidden="true"><span>Artikel</span><span className="c" title="Hoeveel rollen open / in gebruik">Open</span><span className="r">Systeem</span><span className="r">Geteld</span><span className="r">Verschil</span></div>
+            <div className="trij kop" aria-hidden="true"><span>Artikel</span><span className="r">Systeem</span><span className="r">Geteld</span><span className="r">Verschil</span><span className="c" title="Hoeveel rollen open / in gebruik">Open</span></div>
             {groepen.map(g => <div key={g.titel}>
             <div className="trij groep"><span>{g.titel} <span className="sub">({g.rijen.length})</span></span></div>
             {g.rijen.map(a => {
@@ -126,9 +126,6 @@ export default function Voorraadtelling() {
                     ? <span className="artnaam"><Kleurstaal hex={a.kleur_hex} /><b>{a.materiaal} · {a.kleur}</b></span>
                     : <ArtikelNaam a={a} />}
                     <span className="sub">{[a.categorie, a.locatie, a.type === 'filament' && openNu(a).rollen_open > 0 && openNu(a).rol_open_op ? `${openNu(a).rollen_open} open sinds ${datum(openNu(a).rol_open_op)}` : null].filter(Boolean).join(' · ') || ' '}</span></span>
-                  <span className="c">{a.type === 'filament' && <input className="inp num" inputMode="numeric" aria-label={`Rollen open: ${a.weergave}`} placeholder="0"
-                    value={a.id in open ? open[a.id] : (openNu(a).rollen_open || '')} onChange={e => setOpen(o => ({ ...o, [a.id]: e.target.value }))}
-                    onBlur={() => bewaarOpen(a)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />}</span>
                   <span className="r num sys">{aantal(a.voorraad)} <span className="sub">{eenheid(a.voorraad, a.eenheid)}</span></span>
                   <span className="r">
                     <label className="sr-only" htmlFor={`t-${a.id}`}>Geteld: {a.weergave}</label>
@@ -136,6 +133,9 @@ export default function Voorraadtelling() {
                       value={geteld[a.id] ?? ''} onChange={e => setGeteld(g => ({ ...g, [a.id]: e.target.value }))} />
                   </span>
                   <span className={`r num vs ${v > 0 ? 'plus' : v < 0 ? 'min' : ''}`}>{v === null || fout2 ? '' : v === 0 ? '✓' : `${v > 0 ? '+' : '−'}${aantal(Math.abs(v))}`}</span>
+                  <span className="c">{a.type === 'filament' && <input className="inp num" inputMode="numeric" aria-label={`Rollen open: ${a.weergave}`} placeholder="0"
+                    value={a.id in open ? open[a.id] : (openNu(a).rollen_open || '')} onChange={e => setOpen(o => ({ ...o, [a.id]: e.target.value }))}
+                    onBlur={() => bewaarOpen(a)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />}</span>
                 </div>
               );
             })}
