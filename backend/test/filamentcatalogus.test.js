@@ -124,3 +124,20 @@ test('C6. geen dubbel bevestigen en rol open aanvinken', async () => {
   const nul = (await vraag('PUT', `/voorraad/artikelen/${a}/rol-open`, { aantal: '' })).data;
   assert.equal(nul.rollen_open, 0); assert.equal(nul.rol_open_op, null);
 });
+
+test('C7. nieuw artikel: telling (4) en rollen open (1) samen verwerken', async () => {
+  const t = groep('CaiLab', 'PETG');
+  const a = artikel(t, 'Zwart', 0);
+  const r = await vraag('POST', '/voorraad/telling', { regels: [{ artikel_id: a, geteld: 4, rollen_open: '1' }] });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.open, 1);
+  assert.equal(rollen(a), 4);
+  assert.equal(db().prepare('SELECT rollen_open FROM artikelen WHERE id = ?').get(a).rollen_open, 1);
+  // enkel rollen open (zonder telling)
+  const r2 = await vraag('POST', '/voorraad/telling', { regels: [{ artikel_id: a, geteld: '', rollen_open: 2 }] });
+  assert.equal(r2.data.open, 1);
+  // te veel open → fout, niets gewijzigd
+  const r3 = await vraag('POST', '/voorraad/telling', { regels: [{ artikel_id: a, geteld: 1, rollen_open: 3 }] });
+  assert.equal(r3.status, 400);
+  assert.equal(rollen(a), 4);
+});
