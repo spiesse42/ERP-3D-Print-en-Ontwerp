@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
+import PrijsInvullen from '../../components/PrijsInvullen.jsx';
 import { api } from '../../lib/api.js';
 import { useData } from '../../schil/useData.js';
 import { useOmgeving } from '../../schil/Omgeving.jsx';
@@ -150,6 +151,7 @@ export default function ArtikelFormulier() {
   const { data: kleuren, herlaad: herlaadKleuren } = useData('/filament/kleuren');
   const { data: leveranciers, herlaad: herlaadLev } = useData('/leveranciers');
   const { data: partijen, herlaad: herlaadPartijen } = useData(nieuw ? null : `/voorraad/artikelen/${id}/partijen`);
+  const [prijsBewerk, setPrijsBewerk] = useState(null);   // 23-12: partij waarvan de prijs bewerkt wordt
   const [form, setForm] = useState(() => naarFormulier(null, startType));
   const [tab, setTab] = useState('voorraad');
   const [bezig, setBezig] = useState(false);
@@ -422,7 +424,9 @@ export default function ArtikelFormulier() {
                               : <span className="sub">manueel</span>}</td>
                             <td className="r num">{aantal(p.aantal_ontvangen)}</td>
                             <td className="r num"><b>{aantal(p.aantal_resterend)}</b></td>
-                            <td className="r num">{euro(p.prijs_per_eenheid)}</td>
+                            <td className="r num">{prijsBewerk === p.id || p.prijs_per_eenheid == null
+                              ? <PrijsInvullen partijId={p.id} waarde={p.prijs_per_eenheid == null ? '' : String(p.prijs_per_eenheid).replace('.', ',')} label={`Prijs partij ${datum(p.ontvangen_op)}`} onKlaar={async () => { setPrijsBewerk(null); await herlaadPartijen(); await herlaad(); }} />
+                              : <button type="button" className="linkish" title="Aankoopprijs aanpassen (incl. btw)" onClick={() => setPrijsBewerk(p.id)}>{euro(p.prijs_per_eenheid)}</button>}</td>
                             <td>{p.locatie || <span className="sub">—</span>}</td>
                           </tr>
                         ))}

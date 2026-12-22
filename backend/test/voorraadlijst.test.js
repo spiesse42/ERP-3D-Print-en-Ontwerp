@@ -65,3 +65,14 @@ test('V2. vastleggen, Excel in het formaat van de boekhouder, voorraadwijziging 
   assert.equal(o.totaal.winst_na_voorraad, Math.round((o.totaal.winst + 50.4) * 100) / 100);
   assert.equal((await vraag('GET', '/voorraad/voorraadlijsten')).data[0].jaar, 2026);
 });
+
+test('V3. ontbrekende aankoopprijs invullen (per artikel en per partij)', async () => {
+  const r = await vraag('PUT', `/voorraad/artikelen/${ring}/prijs-aanvullen`, { prijs: '0,08' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.aangevuld, 1);
+  const l = (await vraag('GET', '/voorraad/voorraadlijst?datum=2026-12-31')).data;
+  assert.equal(l.regels.find(x => x.artikel_id === ring).waarde, 8);
+  const pid = db().prepare('SELECT id FROM voorraad_partijen WHERE artikel_id = ?').get(ring).id;
+  assert.equal((await vraag('PUT', `/voorraad/partijen/${pid}/prijs`, { prijs: 0.1 })).status, 200);
+  assert.equal((await vraag('PUT', `/voorraad/partijen/${pid}/prijs`, { prijs: 'x' })).status, 400);
+});
