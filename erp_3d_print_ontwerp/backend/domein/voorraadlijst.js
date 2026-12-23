@@ -3,8 +3,9 @@
 // incl. btw, op een datum (standaard 31/12), voor de boekhouder.
 // ═══════════════════════════════════════════════════════════════════════
 // - Terugrekenen naar de datum: per partij de huidige rest min alle mutaties
-//   van na die datum (ontvangsten, verbruik, correcties). Partijen die pas na
-//   de datum binnenkwamen, tellen niet.
+//   van na die datum (verbruik, correcties). Partijen die pas na de datum
+//   binnenkwamen, tellen niet; de boeking die een partij aanmaakte, telt op
+//   haar ontvangstdatum.
 // - Prijs per artikel = gewogen gemiddelde van de partijen die er op die datum
 //   nog liggen (FIFO: elke partij aan haar eigen aankoopprijs).
 // - Open / begonnen rollen (filament): een aparte regel aan een deel van de
@@ -38,7 +39,11 @@ export function berekenVoorraadlijst(db, { datum, open_pct = 50, uitgesloten = [
     LEFT JOIN filament_types ft ON ft.id = a.filament_type_id LEFT JOIN filament_merken m ON m.id = ft.merk_id
     LEFT JOIN filament_materialen mat ON mat.id = ft.materiaal_id LEFT JOIN filament_kleuren k ON k.id = a.kleur_id
     WHERE a.type = 'filament' OR (a.type = 'artikel' AND a.wordt_gekocht = 1 AND a.zelf_geprint = 0)`).all();
-  const partijen = db.prepare(`SELECT p.id, p.prijs_per_eenheid, p.aantal_resterend - COALESCE((SELECT SUM(m.aantal) FROM voorraad_mutaties m WHERE m.partij_id = p.id AND m.tijdstip > ?), 0) AS rest
+  // 24-12: de boeking die de partij aanmaakte (ontvangst, correctie, productie) telt op de
+  // ontvangstdatum van de partij, niet op het tijdstip van inboeken (bv. factuur van 28/12
+  // pas op 5/1 ingelezen met "meteen ontvangen")
+  const partijen = db.prepare(`SELECT p.id, p.prijs_per_eenheid, p.aantal_resterend - COALESCE((SELECT SUM(m.aantal) FROM voorraad_mutaties m
+      WHERE m.partij_id = p.id AND m.tijdstip > ? AND m.id <> COALESCE((SELECT MIN(m2.id) FROM voorraad_mutaties m2 WHERE m2.partij_id = p.id), -1)), 0) AS rest
     FROM voorraad_partijen p WHERE p.artikel_id = ? AND p.ontvangen_op <= ?`);
   const regels = [];
   const categorieen = new Map();

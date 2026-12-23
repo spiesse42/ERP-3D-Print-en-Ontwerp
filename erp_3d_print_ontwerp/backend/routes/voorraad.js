@@ -18,13 +18,16 @@ const r = Router();
 
 // Eén foutafhandeling voor alle routes hier: regelfouten → 400 met uitleg.
 function metFouten(fn) {
+  // 24-12: ook async routes (Excel-exports): een geweigerde promise mag de add-on niet laten crashen
+  const fout = (res, e) => {
+    if (res.headersSent) return;
+    if (e instanceof DomeinFout) return res.status(400).json({ error: e.message });
+    if (isUniekFout(e)) return res.status(400).json({ error: uniekTekst(e) });
+    if (isFkFout(e)) return res.status(400).json({ error: 'Onbekende prijsgroep, kleur, categorie of leverancier' });
+    res.status(500).json({ error: e.message });
+  };
   return (req, res) => {
-    try { fn(req, res); } catch (e) {
-      if (e instanceof DomeinFout) return res.status(400).json({ error: e.message });
-      if (isUniekFout(e)) return res.status(400).json({ error: uniekTekst(e) });
-      if (isFkFout(e)) return res.status(400).json({ error: 'Onbekende prijsgroep, kleur, categorie of leverancier' });
-      res.status(500).json({ error: e.message });
-    }
+    try { const p = fn(req, res); if (p && typeof p.catch === 'function') p.catch(e => fout(res, e)); } catch (e) { fout(res, e); }
   };
 }
 function uniekTekst(e) {
