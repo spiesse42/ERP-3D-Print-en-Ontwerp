@@ -5,7 +5,7 @@ import { useData } from '../../schil/useData.js';
 import { useOmgeving } from '../../schil/Omgeving.jsx';
 import { ControlePaneel, Veld, Fout } from '../../schil/Weergaven.jsx';
 import Icoon from '../../schil/Icoon.jsx';
-import { KOSTSOORTEN } from './kostsoort.js';
+import AankoopCategorie from '../../components/AankoopCategorie.jsx';
 import { euro, naarInvoer, uitInvoer } from '../../lib/formaat.js';
 
 // Factuur, bonnetje of BESTELBON inlezen (stap 3c; bestelbon 25-09):
@@ -68,6 +68,7 @@ export default function FactuurInlezen() {
   const { data: leveranciers } = useData(fase === 'nakijken' ? '/leveranciers' : null);
   const { data: artikelen } = useData(fase === 'nakijken' ? '/voorraad/artikelen' : null);
   const { data: categorieen } = useData(fase === 'nakijken' ? '/voorraad/categorieen' : null);
+  const { data: aankoopCats } = useData(fase === 'nakijken' ? '/inkoop/categorieen' : null);   // 24-12
   const { data: merken } = useData(fase === 'nakijken' ? '/filament/merken' : null);
   const { data: materialen } = useData(fase === 'nakijken' ? '/filament/materialen' : null);
   const { data: kleuren } = useData(fase === 'nakijken' ? '/filament/kleuren' : null);
@@ -122,7 +123,8 @@ export default function FactuurInlezen() {
         zonder_voorraad: uitWachtrij && v.documentsoort !== 'bestelbon', wachtrij_id: r.wachtrij_id || null,
         vergelijking: v.vergelijking || null, mogelijk_dubbel: v.mogelijk_dubbel || null,
         overnemen: v.vergelijking ? !v.vergelijking.klopt : false,
-        regels: v.regels.map((r0, i) => ({ ...r0, sleutel: i, aantal: naarInvoer(r0.aantal), prijs_per_eenheid: naarInvoer(r0.prijs_per_eenheid), artikel_id: r0.artikel_id ?? '', aankoop_regel_id: r0.aankoop_regel_id ?? '' })),
+        regels: v.regels.map((r0, i) => ({ ...r0, sleutel: i, aantal: naarInvoer(r0.aantal), prijs_per_eenheid: naarInvoer(r0.prijs_per_eenheid), artikel_id: r0.artikel_id ?? '', aankoop_regel_id: r0.aankoop_regel_id ?? '',
+          categorie_id: r0.categorie_id ?? null, categorie_voorstel: r0.categorie_id ?? null, cat_nieuw: null })),
       });
       setFase('nakijken');
   }
@@ -178,6 +180,7 @@ export default function FactuurInlezen() {
           soort: r.soort, artikel_id: r.artikel_id || null, nieuw_artikel: r.nieuw_artikel,
           filament: r.filament ? { ...r.filament, verkoopprijs_per_kg: uitInvoer(f.prijzenKg[sleutelGroep(r.filament)]) } : undefined,
           omschrijving: r.omschrijving, productcode: r.productcode, aantal: uitInvoer(r.aantal), prijs_per_eenheid: uitInvoer(r.prijs_per_eenheid), kost_soort: r.soort === 'kost' ? r.kost_soort : undefined,
+          categorie_id: r.cat_nieuw ? null : r.categorie_id, categorie_zelf: !r.cat_nieuw && r.categorie_id !== r.categorie_voorstel, nieuwe_categorie: r.cat_nieuw || undefined,
         })),
       };
       const ak = await api.post(`/inkoop/inlezen/${lees.token}/bevestig`, body);
@@ -317,6 +320,17 @@ export default function FactuurInlezen() {
 
           <div className="tabpanel">
             <h3 className="kopje">Regels</h3>
+            {(() => {   // 24-12: nieuwe categorieën voorgesteld bij het inlezen
+              const per = new Map();
+              f.regels.forEach((r, i) => { if (r.nieuwe_categorie && !r.categorie_id && !r.cat_nieuw) per.set(r.nieuwe_categorie, [...(per.get(r.nieuwe_categorie) || []), i]); });
+              return [...per.entries()].map(([naam, idx]) => (
+                <div key={naam} className="catvoorstel">
+                  <span>Nieuwe categorie voorgesteld: <b>{naam}</b> ({idx.length} regel{idx.length === 1 ? '' : 's'}). Past geen bestaande categorie?</span>
+                  <button type="button" className="btn klein" onClick={() => setF(x => ({ ...x, regels: x.regels.map((r, j) => (idx.includes(j) ? { ...r, cat_nieuw: { naam, telt_als: 'kost' } } : r)) }))}>Aanmaken als kost</button>
+                  <span className="sub">of kies per regel een bestaande categorie</span>
+                </div>
+              ));
+            })()}
             <div className="inleesregels">
               {f.regels.map((r, i) => {
                 const [bk, bl] = STATUS[r.status] || STATUS.nieuw;
@@ -340,6 +354,8 @@ export default function FactuurInlezen() {
                       <span className={`badge ${bk}`}>{bl}{r.via ? ` via ${r.via}` : ''}</span>
                       {r.aangevuld?.length > 0 && <span className="badge b-warn" title="Gemini liet dit leeg; het ERP haalde het uit de omschrijving. Even nakijken.">{r.aangevuld.join(' + ')} uit omschrijving</span>}
                       <span className="sub oms" title={r.omschrijving}>{r.productcode && <span className="mono">{r.productcode} · </span>}{r.omschrijving}</span>
+                      <AankoopCategorie klein categorieen={aankoopCats?.categorieen} waarde={r.categorie_id} nieuw={r.cat_nieuw} voorstel={r.nieuwe_categorie} label={`Categorie regel ${i + 1}`}
+                        onKies={({ categorie_id, nieuw }) => zetRegel(i, { categorie_id, cat_nieuw: nieuw })} />
                       <button type="button" className="btn ghost" aria-label={`Regel ${i + 1} weglaten`} onClick={() => setF(x => ({ ...x, regels: x.regels.filter((_, j) => j !== i) }))}><Icoon naam="kruis" maat={14} /></button>
                     </div>
                     <div className="irij-body">
@@ -380,9 +396,6 @@ export default function FactuurInlezen() {
                         )}
                         {r.soort === 'kost' && (<>
                           <input className="inp" aria-label={`Omschrijving kost regel ${i + 1}`} value={r.omschrijving} onChange={e => zetRegel(i, { omschrijving: e.target.value })} />
-                          <select className="inp" aria-label={`Soort kost regel ${i + 1}`} value={r.kost_soort || 'overige'} onChange={e => zetRegel(i, { kost_soort: e.target.value })} title="Investering (printer, toestel) telt in Financiën apart, niet in de maandwinst">
-                            {KOSTSOORTEN.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-                          </select>
                         </>)}
                       </div>
                       <div className="getallen">

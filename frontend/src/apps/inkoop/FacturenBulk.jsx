@@ -4,7 +4,7 @@ import { useData } from '../../schil/useData.js';
 import { useOmgeving } from '../../schil/Omgeving.jsx';
 import { ControlePaneel, Chip, Laden, Fout } from '../../schil/Weergaven.jsx';
 import { euro } from '../../lib/formaat.js';
-import { kostSoortLabel } from './kostsoort.js';
+import { Link } from '../../schil/Schil.jsx';
 
 // 23-12: (oude) aankoopfacturen in bulk inlezen. Een hele map PDF's in één
 // keer; het ERP leest ze één voor één in de achtergrond (Gemini) en zet ze
@@ -16,9 +16,10 @@ const UITKOMST = {
   mogelijk_dubbel: ['b-warn', 'Mogelijk al aanwezig', 'Zelfde leverancier, datum en totaal als een aankoop zonder factuurnummer.'],
   aanwezig_ok: ['b-pos', 'Al aanwezig, klopt', 'Komt overeen: afhandelen (de PDF komt bij de aankoop als die er nog geen heeft).'],
   bestelbon: ['b-neutral', 'Bestelbon', 'Een bestelbon, geen factuur.'],
+  dubbel_wachtrij: ['b-warn', 'Dubbel in de lijst', 'Dezelfde factuur staat al eerder in deze lijst (bv. twee keer in de export): uit de lijst halen.'],
 };
 const groep = j => (j.status === 'wacht' || j.status === 'bezig' ? 'bezig' : j.status === 'fout' ? 'fout' : j.uitkomst || 'nieuw');
-const VOLGORDE = ['aanwezig_verschil', 'mogelijk_dubbel', 'nieuw', 'bij_bestelling', 'bestelbon', 'aanwezig_ok', 'fout', 'bezig'];
+const VOLGORDE = ['aanwezig_verschil', 'mogelijk_dubbel', 'dubbel_wachtrij', 'nieuw', 'bij_bestelling', 'bestelbon', 'aanwezig_ok', 'fout', 'bezig'];
 
 // 23-12: alles herkend → meteen inboeken, zonder nakijkscherm
 function InboekKeuze({ j, s, doe }) {
@@ -58,9 +59,17 @@ export default function FacturenBulk() {
     setBezig(true);
     try {
       let n = 0;
-      for (let i = 0; i < l.length; i += 50) {   // per 50 opladen
+      // 24-12: export van Accountable (zip) → in één keer
+      for (const z of l.filter(b => /\.zip$/i.test(b.name) || /zip/.test(b.type))) {
+        const fd = new FormData(); fd.append('bestand', z);
+        const r = await api.upload('/inkoop/inlezen/wachtrij/zip', fd);
+        n += r.toegevoegd;
+        if (r.al_in_wachtrij || r.overgeslagen_verkopen) melding(`${z.name}: ${r.toegevoegd} aankoopfacturen in de wachtrij${r.al_in_wachtrij ? `, ${r.al_in_wachtrij} stond${r.al_in_wachtrij === 1 ? '' : 'en'} er al in` : ''}${r.overgeslagen_verkopen ? `, ${r.overgeslagen_verkopen} verkoopfacturen overgeslagen` : ''}.`);
+      }
+      const losse = l.filter(b => !(/\.zip$/i.test(b.name) || /zip/.test(b.type)));
+      for (let i = 0; i < losse.length; i += 50) {   // per 50 opladen
         const fd = new FormData();
-        l.slice(i, i + 50).forEach(b => fd.append('bestanden', b));
+        losse.slice(i, i + 50).forEach(b => fd.append('bestanden', b));
         n += (await api.upload('/inkoop/inlezen/wachtrij', fd)).toegevoegd;
       }
       melding(`${n} bestand${n === 1 ? '' : 'en'} in de wachtrij. Het ERP leest ze één voor één; je kan intussen verder werken.`);
@@ -77,13 +86,33 @@ export default function FacturenBulk() {
     setBezig(false); melding(`${ok.length} afgehandeld.`); await herlaad();
   }
 
+  // 24-12: alle herkende nieuwe facturen in één keer inboeken (zonder voorraad); dubbels uit de lijst
+  const inboekbaar = lijst.filter(j => j.status === 'klaar' && j.uitkomst === 'nieuw' && j.samenvatting?.inboekbaar);
+  async function alleInboeken() {
+    if (!inboekbaar.length || !await bevestig({ titel: 'Alle nieuwe inboeken', tekst: `${inboekbaar.length} factu${inboekbaar.length === 1 ? 'ur' : 'ren'} waarvan alles herkend is, inboeken zonder voorraad (je voorraad is al geteld)? Categorieën kan je daarna nakijken in Inkoop → Indelen.`, bevestigLabel: 'Inboeken' })) return;
+    setBezig(true); let n = 0;
+    for (const j of inboekbaar) { try { await api.post(`/inkoop/inlezen/wachtrij/${j.id}/inboeken`, { voorraad: false }); n += 1; } catch { /* volgende */ } }
+    setBezig(false); melding(`${n} factu${n === 1 ? 'ur' : 'ren'} ingeboekt.`); await herlaad();
+  }
+  async function dubbelsWeg() {
+    const d = lijst.filter(j => j.uitkomst === 'dubbel_wachtrij' && j.status === 'klaar');
+    if (!d.length || !await bevestig({ titel: 'Dubbels uit de lijst', tekst: `${d.length} bestand${d.length === 1 ? '' : 'en'} met een factuur die al eerder in de lijst staat, weghalen (er wordt niets ingeboekt)?`, bevestigLabel: 'Weghalen' })) return;
+    setBezig(true);
+    for (const j of d) { try { await api.delete(`/inkoop/inlezen/wachtrij/${j.id}`); } catch { /* volgende */ } }
+    setBezig(false); await herlaad();
+  }
   const tel = Object.fromEntries(VOLGORDE.map(g => [g, lijst.filter(j => groep(j) === g).length]));
   const zichtbaar = lijst.filter(j => !filter || groep(j) === filter)
     .sort((a, b) => VOLGORDE.indexOf(groep(a)) - VOLGORDE.indexOf(groep(b)) || a.id - b.id);
   return (
     <>
       <ControlePaneel kruimels={[{ label: 'Facturen in bulk' }]}
-        acties={tel.aanwezig_ok ? <button type="button" className="btn" disabled={bezig} onClick={alleOkAfhandelen}>Alle "klopt" afhandelen ({tel.aanwezig_ok})</button> : null}
+        acties={<>
+          {inboekbaar.length > 0 && <button type="button" className="btn primary" disabled={bezig} onClick={alleInboeken}>Alle nieuwe inboeken ({inboekbaar.length})</button>}
+          {tel.dubbel_wachtrij > 0 && <button type="button" className="btn" disabled={bezig} onClick={dubbelsWeg}>Dubbels weghalen ({tel.dubbel_wachtrij})</button>}
+          {tel.aanwezig_ok > 0 && <button type="button" className="btn" disabled={bezig} onClick={alleOkAfhandelen}>Alle "klopt" afhandelen ({tel.aanwezig_ok})</button>}
+          <Link naar="/inkoop/indelen" className="btn ghost">Indelen</Link>
+        </>}
         filters={<>{VOLGORDE.filter(g => tel[g]).map(g => (
           <Chip key={g} aan={filter === g} onClick={() => setFilter(x => (x === g ? null : g))}>{g === 'fout' ? 'Niet gelukt' : g === 'bezig' ? 'Wordt gelezen' : UITKOMST[g][1]} ({tel[g]})</Chip>))}</>}
         teller={data ? `${zichtbaar.length} / ${lijst.length}` : null} />
@@ -91,10 +120,10 @@ export default function FacturenBulk() {
         <label className={`dropzone${sleep ? ' over' : ''}${bezig ? ' bezig' : ''}`} htmlFor="bulkbestanden"
           onDragOver={e => { e.preventDefault(); setSleep(true); }} onDragLeave={() => setSleep(false)}
           onDrop={e => { e.preventDefault(); setSleep(false); voegToe(e.dataTransfer.files); }}>
-          <b>{bezig ? 'Opladen…' : 'Sleep hier al je aankoopfacturen (PDF, foto of UBL), of klik om te kiezen'}</b>
+          <b>{bezig ? 'Opladen…' : 'Sleep hier al je aankoopfacturen (PDF, foto, UBL of de zip-export van Accountable), of klik om te kiezen'}</b>
           <span className="sub">Meerdere tegelijk, tot 20 MB per bestand. Wat al in het ERP staat, wordt herkend en vergeleken; nieuwe facturen lees je standaard in <b>zonder voorraad</b> (je voorraad is al geteld).</span>
         </label>
-        <input ref={invoer} id="bulkbestanden" type="file" multiple className="sr-only" accept="application/pdf,image/*,.xml,application/xml,text/xml" disabled={bezig} onChange={e => voegToe(e.target.files)} />
+        <input ref={invoer} id="bulkbestanden" type="file" multiple className="sr-only" accept="application/pdf,image/*,.xml,application/xml,text/xml,.zip,application/zip" disabled={bezig} onChange={e => voegToe(e.target.files)} />
         {loopt && <p className="note" style={{ margin: '10px 0 0' }}>Bezig met lezen: nog {tel.bezig} bestand{tel.bezig === 1 ? '' : 'en'}. Dit loopt verder, ook als je dit scherm sluit.</p>}
         {fout ? <Fout tekst={fout} /> : !data && laden ? <Laden /> : !lijst.length ? (
           <div className="leeg" style={{ marginTop: 12 }}><b>De wachtrij is leeg.</b>Sleep hierboven je facturen om te beginnen.</div>
@@ -119,11 +148,13 @@ export default function FacturenBulk() {
                           : <><span className={`badge ${UITKOMST[g][0]}`} title={UITKOMST[g][2]}>{UITKOMST[g][1]}</span>
                             {s.aankoop && <div className="sub">{s.aankoop}{s.verschillen ? ` · ${s.verschillen} verschil${s.verschillen === 1 ? '' : 'len'}` : ''}{s.zonder_pdf ? ' · nog zonder PDF' : ''}</div>}
                             {s.klopt === false && <div className="sub">regels ≠ totaal</div>}
-                            {!!s.kosten?.length && <div className="sub">{[...new Set(s.kosten)].map(kostSoortLabel).join(', ')}</div>}
+                            {s.dubbel_van && <div className="sub">zelfde factuur als {s.dubbel_van}</div>}
+                            {s.nieuwe_categorieen?.length > 0 && <div className="sub">nieuwe categorie voorgesteld: <b>{s.nieuwe_categorieen.join(', ')}</b></div>}
+                            {s.niet_ingedeeld > 0 && !s.nieuwe_categorieen?.length && <div className="sub">{s.niet_ingedeeld} regel{s.niet_ingedeeld === 1 ? '' : 's'} zonder categorie</div>}
                             {g === 'nieuw' && !s.inboekbaar && <div className="sub">vraagt een keuze (nieuw artikel/filament)</div>}</>}
                     </td>
                     <td className="r" style={{ whiteSpace: 'nowrap' }}>
-                      {j.status === 'klaar' && s.inboekbaar && <InboekKeuze j={j} s={s} doe={doe} />}
+                      {j.status === 'klaar' && s.inboekbaar && g !== 'dubbel_wachtrij' && <InboekKeuze j={j} s={s} doe={doe} />}
                       {j.status === 'klaar' && <button type="button" className={`btn klein${s.inboekbaar ? '' : ' primary'}`} onClick={() => navigeer(`/inkoop/inlezen?wachtrij=${j.id}`)}>Nakijken</button>}
                       {j.status === 'klaar' && g === 'aanwezig_ok' && <button type="button" className="btn klein" onClick={() => doe(`/inkoop/inlezen/wachtrij/${j.id}/afhandelen`, 'Afgehandeld.', { pdf: true })}>Afhandelen</button>}
                       {j.status === 'wacht' && j.volgende_poging && <button type="button" className="btn klein" onClick={() => doe(`/inkoop/inlezen/wachtrij/${j.id}/opnieuw`, 'Wordt nu opnieuw geprobeerd.')}>Nu proberen</button>}

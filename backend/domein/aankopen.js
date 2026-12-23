@@ -16,6 +16,7 @@
 //   bij de leverancier en inkoopprijs van het artikel bijwerken
 
 import { raadKostSoort, geldigeKostSoort } from './kostsoort.js';
+import { deelAankoopIn, onthoud } from './aankoopcategorieen.js';
 import { DomeinFout, optioneelGetal, rond } from './hulp.js';
 import { volgendNummer } from './nummering.js';
 import { boekIn, laatstePrijs } from './voorraad.js';
@@ -44,7 +45,7 @@ function leesRegels(db, aankoopId, zonderVoorraad = false) {
   return db.prepare(`
     SELECT r.*, a.type AS artikel_type, a.naam AS artikel_naam, a.eenheid, a.rol_g,
       m.naam AS merk, mat.naam AS materiaal, k.naam AS kleur, k.hex AS kleur_hex,
-      pm.naam AS ph_materiaal, pk.naam AS ph_kleur, pk.hex AS ph_kleur_hex,
+      pm.naam AS ph_materiaal, pk.naam AS ph_kleur, pk.hex AS ph_kleur_hex, ac.naam AS categorie, ac.telt_als AS categorie_telt_als,
       COALESCE((SELECT SUM(p.aantal_ontvangen) FROM voorraad_partijen p WHERE p.aankoop_regel_id = r.id), 0) AS ontvangen,
       COALESCE((SELECT SUM(p.aantal_ontvangen - p.aantal_resterend) FROM voorraad_partijen p WHERE p.aankoop_regel_id = r.id), 0) AS verbruikt
     FROM aankoop_regels r
@@ -55,6 +56,7 @@ function leesRegels(db, aankoopId, zonderVoorraad = false) {
     LEFT JOIN filament_kleuren k ON k.id = a.kleur_id
     LEFT JOIN filament_materialen pm ON pm.id = r.plaatshouder_materiaal_id
     LEFT JOIN filament_kleuren pk ON pk.id = r.plaatshouder_kleur_id
+    LEFT JOIN aankoop_categorieen ac ON ac.id = r.categorie_id
     WHERE r.aankoop_id = ? ORDER BY r.volgorde, r.id`).all(aankoopId)
     .map(r => {
       const soort = r.artikel_id ? 'artikel' : r.plaatshouder_materiaal_id ? 'plaatshouder' : 'kost';
@@ -149,6 +151,9 @@ export function leesRegelInvoer(r, i) {
     if (!regel.omschrijving) throw new DomeinFout(`${n}: vul een omschrijving in (bv. Verzending)`);
     regel.kost_soort = geldigeKostSoort(r.kost_soort) || raadKostSoort(regel.omschrijving);
   } else throw new DomeinFout(`${n}: onbekend soort regel`);
+  // 24-12: categorie (zelf gekozen of voorgesteld); leeg = het ERP raadt
+  regel.categorie_id = id(r?.categorie_id);
+  regel.categorie_zelf = !!r?.categorie_zelf && regel.categorie_id != null;
   const aantal = optioneelGetal(r.aantal);
   if (aantal === null || Number.isNaN(aantal) || aantal <= 0) throw new DomeinFout(`${n}: aantal moet groter zijn dan 0`);
   const prijs = optioneelGetal(r.prijs_per_eenheid);
@@ -166,9 +171,11 @@ export function maakAankoop(db, kop, regels = [], bron = 'manueel') {
   const aankoopId = db.prepare(`INSERT INTO aankopen (nummer, leverancier_id, datum, bron, extern_factuurnummer, extern_bestelnummer, notities)
     VALUES (?, ?, COALESCE(?, date('now')), ?, ?, ?, ?)`)
     .run(nummer, kop.leverancier_id, kop.datum, bron, kop.extern_factuurnummer, kop.extern_bestelnummer ?? null, kop.notities).lastInsertRowid;
-  const ins = db.prepare(`INSERT INTO aankoop_regels (aankoop_id, volgorde, artikel_id, plaatshouder_materiaal_id, plaatshouder_kleur_id, omschrijving, aantal, prijs_per_eenheid, kost_soort)
-    VALUES (?,?,?,?,?,?,?,?,?)`);
-  regels.forEach((r, i) => ins.run(aankoopId, i, r.artikel_id, r.plaatshouder_materiaal_id, r.plaatshouder_kleur_id, r.omschrijving, r.aantal, r.prijs_per_eenheid, kostSoortVan(r)));
+  const ins = db.prepare(`INSERT INTO aankoop_regels (aankoop_id, volgorde, artikel_id, plaatshouder_materiaal_id, plaatshouder_kleur_id, omschrijving, aantal, prijs_per_eenheid, kost_soort, categorie_id, categorie_zelf)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`);
+  regels.forEach((r, i) => ins.run(aankoopId, i, r.artikel_id, r.plaatshouder_materiaal_id, r.plaatshouder_kleur_id, r.omschrijving, r.aantal, r.prijs_per_eenheid, kostSoortVan(r), r.categorie_id ?? null, r.categorie_zelf ? 1 : 0));
+  for (const r of regels) if (r.categorie_zelf) onthoud(db, r.omschrijving, r.categorie_id);
+  deelAankoopIn(db, aankoopId);   // 24-12: categorie raden waar niets gekozen is
   logGebeurtenis(db, 'aankoop', aankoopId, 'aangemaakt', null);
   return { id: Number(aankoopId), nummer };
 }
@@ -220,13 +227,21 @@ export function bewaarAankoop(db, aankoopId, kop, regels) {
     }
     db.prepare('DELETE FROM aankoop_regels WHERE id = ?').run(o.id);
   }
-  const upd = db.prepare(`UPDATE aankoop_regels SET volgorde=?, artikel_id=?, plaatshouder_materiaal_id=?, plaatshouder_kleur_id=?, omschrijving=?, aantal=?, prijs_per_eenheid=?, kost_soort=? WHERE id=?`);
-  const ins = db.prepare(`INSERT INTO aankoop_regels (aankoop_id, volgorde, artikel_id, plaatshouder_materiaal_id, plaatshouder_kleur_id, omschrijving, aantal, prijs_per_eenheid, kost_soort)
-    VALUES (?,?,?,?,?,?,?,?,?)`);
+  const upd = db.prepare(`UPDATE aankoop_regels SET volgorde=?, artikel_id=?, plaatshouder_materiaal_id=?, plaatshouder_kleur_id=?, omschrijving=?, aantal=?, prijs_per_eenheid=?, kost_soort=?, categorie_id=?, categorie_zelf=? WHERE id=?`);
+  const ins = db.prepare(`INSERT INTO aankoop_regels (aankoop_id, volgorde, artikel_id, plaatshouder_materiaal_id, plaatshouder_kleur_id, omschrijving, aantal, prijs_per_eenheid, kost_soort, categorie_id, categorie_zelf)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`);
+  const oudPerId = new Map(oud.regels.map(o => [o.id, o]));
   regels.forEach((r, i) => {
-    if (r.id != null) upd.run(i, r.artikel_id, r.plaatshouder_materiaal_id, r.plaatshouder_kleur_id, r.omschrijving, r.aantal, r.prijs_per_eenheid, kostSoortVan(r), r.id);
-    else ins.run(aankoopId, i, r.artikel_id, r.plaatshouder_materiaal_id, r.plaatshouder_kleur_id, r.omschrijving, r.aantal, r.prijs_per_eenheid, kostSoortVan(r));
+    // 24-12: categorie ongewijzigd → zoals ze was (ook "zelf gekozen"); gewijzigd → zelf gekozen + onthouden
+    const o = r.id != null ? oudPerId.get(r.id) : null;
+    let cat = r.categorie_id ?? null, zelf = r.categorie_zelf ? 1 : 0;
+    if (o && (cat ?? null) === (o.categorie_id ?? null)) zelf = o.categorie_zelf || zelf;
+    else if (o && cat != null) zelf = 1;
+    if (zelf && cat != null && (!o || cat !== o.categorie_id)) onthoud(db, r.omschrijving, cat);
+    if (r.id != null) upd.run(i, r.artikel_id, r.plaatshouder_materiaal_id, r.plaatshouder_kleur_id, r.omschrijving, r.aantal, r.prijs_per_eenheid, kostSoortVan(r), cat, zelf, r.id);
+    else ins.run(aankoopId, i, r.artikel_id, r.plaatshouder_materiaal_id, r.plaatshouder_kleur_id, r.omschrijving, r.aantal, r.prijs_per_eenheid, kostSoortVan(r), cat, zelf);
   });
+  deelAankoopIn(db, aankoopId);
 
   // Historiek: kop + samenvatting van de regels.
   const nieuw = leesAankoop(db, aankoopId);

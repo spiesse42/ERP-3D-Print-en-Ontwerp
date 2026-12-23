@@ -55,6 +55,20 @@ Bijgehouden tijdens de ontwikkeling. Wat hier staat is (nog) niet gebouwd.
   het webshoppalet, onthouden) → printregels per letter × kleur. Tab Letters: per kleur met
   voortgang, inpaklijst per naam, afdrukken.
 
+## Gebouwd: categorieën per aankoopregel (24-12-2026)
+
+- Elke aankoopregel heeft één categorie (16 standaard: Filament, Onderdelen voor producten, Verpakking,
+  Printeronderdelen, Gereedschap, Bureau & IT, Inrichting, Verzending, Software, Website, 3D-modellen,
+  Verkoopkosten, Administratie, Aangekochte producten, Investeringen, Privé). Telt als voorraad, kost,
+  investering of privé. Beheer: Inkoop → Categorieën (trefwoorden, archiveren, samenvoegen).
+- Raden: zelf gekozen omschrijving (onthouden) → filament/artikel → trefwoorden → leverancier.
+- Inkoop → Indelen: alle regels, filter "niet ingedeeld", per regel of in bulk, nieuwe categorie maken.
+- Inlezen: Gemini stelt een categorie voor; past niets, dan een nieuwe naam → melding + "Aanmaken".
+- Facturen in bulk: zip-export van Accountable in één keer (enkel Aankopen; dezelfde bestanden en
+  dezelfde factuur twee keer worden herkend); PDF-previews van Accountable zonder Gemini;
+  "Alle nieuwe inboeken".
+- Financiën: aankopen per categorie; privé telt nergens mee.
+
 ## Gebouwd: workflow (24-12-2026)
 
 - Startscherm **Vandaag**: printen per printer, runs te koppelen, filament te weinig, offertes
