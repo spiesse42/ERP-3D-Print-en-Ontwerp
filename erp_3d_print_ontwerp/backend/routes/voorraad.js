@@ -262,6 +262,22 @@ const leesPrijs = w => {
   if (!Number.isFinite(p) || p < 0) throw new DomeinFout('Prijs: een getal ≥ 0 (incl. btw).');
   return Math.round(p * 10000) / 10000;
 };
+// 23-12: enkel het rolgewicht van een filamentartikel aanpassen (bv. "is een 200 g-rol")
+r.put('/artikelen/:id/rolgewicht', metFouten((req, res) => {
+  const db = getDb();
+  const a = db.prepare('SELECT * FROM artikelen WHERE id = ?').get(idVan(req));
+  if (!a) return res.status(404).json({ error: 'Artikel niet gevonden' });
+  if (a.type !== 'filament') throw new DomeinFout('Enkel bij filament.');
+  const t = String(req.body?.rol_g ?? '').trim();
+  const g = t === '' ? null : parseFloat(t.replace(',', '.'));
+  if (g !== null && (!Number.isFinite(g) || g <= 0)) throw new DomeinFout('Rolgewicht moet groter dan 0 zijn (in gram)');
+  const n = normaliseerRol(db, { ...a, rol_g: g });
+  db.transaction(() => {
+    db.prepare('UPDATE artikelen SET rol_g = ? WHERE id = ?').run(n.rol_g, a.id);
+    logGebeurtenis(db, 'artikel', a.id, 'gewijzigd', `Rolgewicht: ${a.rol_g ?? 'prijsgroep'} → ${n.rol_g ?? 'prijsgroep'}${n.rol_g ? ' g' : ''}`);
+  })();
+  res.json({ id: a.id, rol_g: n.rol_g });
+}));
 r.put('/partijen/:id/prijs', metFouten((req, res) => {
   const db = getDb();
   const p = db.prepare('SELECT * FROM voorraad_partijen WHERE id = ?').get(Number(req.params.id));

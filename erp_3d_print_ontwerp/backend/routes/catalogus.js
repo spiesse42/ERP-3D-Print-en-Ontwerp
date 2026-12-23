@@ -8,7 +8,7 @@
 import { Router } from 'express';
 import { getDb } from '../db/index.js';
 import { isFkFout as isConstraintError, isUniekFout, DomeinFout } from '../domein/hulp.js';
-import { canoniekMerk, maakMateriaal, maakKleur, catalogus, zetMerk, zetMateriaal, zetKleur, wis, voegMerkSamen, voegMateriaalSamen, voegKleurSamen, voegArtikelSamen, voegPrijsgroepSamen, pasVoorstellenToe, bevestigGeenDubbel, opProef } from '../domein/filamentcatalogus.js';
+import { canoniekMerk, maakMateriaal, maakKleur, catalogus, zetMerk, zetMateriaal, zetKleur, wis, voegMerkSamen, voegMateriaalSamen, voegKleurSamen, voegArtikelSamen, voegPrijsgroepSamen, pasVoorstellenToe, bevestigGeenDubbel, bevestigPrijsOk, opProef } from '../domein/filamentcatalogus.js';
 
 const r = Router();
 function fout(res, e) { return res.status(e.status || (e instanceof DomeinFout ? 400 : 500)).json({ error: e.message }); }
@@ -184,6 +184,8 @@ r.delete('/types/:id', (req, res) => {
 const doe = fn => (req, res) => { try { res.json(fn(getDb(), req) ?? { ok: true }); } catch (e) { fout(res, e); } };
 r.get('/catalogus', doe(db => catalogus(db)));
 // 23-12: groep bevestigen als aparte artikelen (body: { ids })
+// 23-12: verdachte prijs per kg bevestigen als juist (body: { partijen })
+r.post('/catalogus/prijs-ok', doe((db, req) => bevestigPrijsOk(db, req.body?.partijen)));
 r.post('/catalogus/geen-dubbel', doe((db, req) => bevestigGeenDubbel(db, req.body?.ids)));
 // alle voorstellen van een lijst toepassen (body: { lijst, proef })
 r.post('/catalogus/voorstellen', doe((db, req) => {
