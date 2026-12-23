@@ -315,6 +315,13 @@ label.btn.bezig { opacity:.6; pointer-events:none; }
 .irij:last-child { border-bottom:0; }
 .irij-kop { display:flex; gap:8px; align-items:center; min-width:0; }
 .irij-kop .oms { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* 24-12: categorie per aankoopregel */
+.irij-kop { flex-wrap:wrap; }
+select.inp.klein { width:auto; max-width:240px; padding-top:3px; padding-bottom:3px; font-size:13px; }
+select.inp.leeg { color:var(--warn); border-color:var(--warn); }
+.catkeuze-nieuw { display:inline-flex; flex-wrap:wrap; gap:4px; align-items:center; }
+.catkeuze-nieuw .inp { width:auto; max-width:220px; }
+.catvoorstel { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; padding:8px 10px; border-radius:var(--radius); background:var(--info-bg); margin-bottom:8px; }
 .irij-body { display:grid; grid-template-columns:150px minmax(0,1fr) auto; gap:8px 12px; align-items:start; }
 .velden3 { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.4fr); gap:8px; }
 .kon { display:flex; flex-direction:column; gap:4px; min-width:0; }

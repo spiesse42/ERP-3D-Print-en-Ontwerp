@@ -5,6 +5,7 @@ import { ControlePaneel, Chip, Laden, Fout } from '../../schil/Weergaven.jsx';
 import { Link } from '../../schil/Schil.jsx';
 import { euro, aantal, datum } from '../../lib/formaat.js';
 import Staafgrafiek, { maandNaam } from './Staafgrafiek.jsx';
+import { teltLabel } from '../../components/AankoopCategorie.jsx';
 
 // Financiën → Overzicht (stap 7): omzet, ontvangen, aankopen, saldo per
 // maand en de drempels bijberoep. RICHTWAARDEN uit wat het ERP kent;
@@ -85,6 +86,20 @@ export default function Overzicht() {
               </table>
             </div>
           </div>
+          {o.per_categorie?.length > 0 && (   // 24-12: aankopen per categorie
+            <div className="panel"><h3>Aankopen per categorie {o.jaar}</h3>
+              <div className="tabelvak">
+                <table className="mini">
+                  <thead><tr><th>Categorie</th><th>Telt als</th><th className="r">Regels</th><th className="r">Bedrag (incl. btw)</th></tr></thead>
+                  <tbody>{o.per_categorie.map(c => (
+                    <tr key={c.id ?? 'leeg'}><td>{c.id ? c.naam : <Link naar="/inkoop/indelen">Niet ingedeeld</Link>}</td><td>{c.telt_als ? teltLabel(c.telt_als) : <span className="sub">—</span>}</td>
+                      <td className="r num">{c.regels}</td><td className="r num">{euro(c.bedrag)}</td></tr>
+                  ))}</tbody>
+                </table>
+              </div>
+              <p className="note" style={{ margin: '8px 16px' }}>Privé telt nergens mee; investeringen staan apart. Indelen of aanpassen: Inkoop → Indelen.</p>
+            </div>
+          )}
         </div>
       )}
     </>

@@ -11,7 +11,7 @@ import Icoon from '../../schil/Icoon.jsx';
 import KeuzeMetToevoegen from '../../components/KeuzeMetToevoegen.jsx';
 import { euro, aantal, datum, naarInvoer, uitInvoer, vandaag } from '../../lib/formaat.js';
 import { STAPPEN, STAP_INDEX, AankoopStatus } from './aankoop.jsx';
-import { KOSTSOORTEN } from './kostsoort.js';
+import AankoopCategorie from '../../components/AankoopCategorie.jsx';
 import OntvangDialoog from './OntvangDialoog.jsx';
 
 let volgnr = 0;
@@ -25,7 +25,7 @@ function naarFormulier(a) {
     regels: a.regels.map(r => ({
       sleutel: `r${r.id}`, id: r.id, soort: r.soort, artikel_id: s(r.artikel_id),
       plaatshouder_materiaal_id: s(r.plaatshouder_materiaal_id), plaatshouder_kleur_id: s(r.plaatshouder_kleur_id),
-      omschrijving: r.omschrijving || '', aantal: naarInvoer(r.aantal), prijs_per_eenheid: naarInvoer(r.prijs_per_eenheid), kost_soort: r.kost_soort || '',
+      omschrijving: r.omschrijving || '', aantal: naarInvoer(r.aantal), prijs_per_eenheid: naarInvoer(r.prijs_per_eenheid), kost_soort: r.kost_soort || '', categorie_id: r.categorie_id ?? null,
     })),
   };
 }
@@ -41,6 +41,7 @@ export default function AankoopFormulier() {
   const { data: artikelen } = useData('/voorraad/artikelen');
   const { data: materialen } = useData('/filament/materialen');
   const { data: kleuren } = useData('/filament/kleuren');
+  const { data: cats, herlaad: herlaadCats } = useData('/inkoop/categorieen');   // 24-12
   const [form, setForm] = useState(() => naarFormulier(null));
   const [tab, setTab] = useState('regels');
   const [bezig, setBezig] = useState(false);
@@ -226,11 +227,17 @@ export default function AankoopFormulier() {
                                 ))}
                                 {r.soort === 'kost' && (<>
                                   <input className="inp" aria-label="Omschrijving" disabled={alleenLezen} placeholder="bv. Verzending" value={r.omschrijving} onChange={e => zetRegel(i, 'omschrijving')(e.target.value)} />
-                                  <select className="inp" aria-label="Soort kost" disabled={alleenLezen} value={r.kost_soort || ''} onChange={e => zetRegel(i, 'kost_soort')(e.target.value)} title="Investering (printer, toestel) telt in Financiën apart, niet in de maandwinst">
-                                    <option value="">Soort: raden uit de omschrijving</option>
-                                    {KOSTSOORTEN.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-                                  </select>
                                 </>)}
+                                {/* 24-12: categorie (leeg = het ERP raadt bij het bewaren) */}
+                                <div style={{ marginTop: 4 }}>
+                                  <AankoopCategorie klein disabled={alleenLezen} categorieen={cats?.categorieen} waarde={r.categorie_id ?? null} label={`Categorie regel ${i + 1}`}
+                                    onKies={async ({ categorie_id, nieuw: nc }) => {
+                                      let cid = categorie_id;
+                                      if (nc) { try { cid = (await api.post('/inkoop/categorieen', nc)).id; await herlaadCats(); } catch (e) { melding(e.message, 'fout'); return; } }
+                                      setForm(f => ({ ...f, regels: f.regels.map((x, j) => (j === i ? { ...x, categorie_id: cid, categorie_zelf: true } : x)) }));
+                                    }} />
+                                  {oud?.categorie && r.categorie_id === oud.categorie_id && !oud.categorie_zelf && <span className="sub" title="Geraden door het ERP; kies zelf om het vast te zetten"> geraden</span>}
+                                </div>
                               </td>
                               <td className="r"><input className="inp num" aria-label="Aantal" inputMode="decimal" style={{ width: 70 }} disabled={alleenLezen} value={r.aantal} onChange={e => zetRegel(i, 'aantal')(e.target.value)} />{art && <div className="sub">{art.eenheid}</div>}</td>
                               <td className="r"><input className="inp num" aria-label="Prijs per eenheid" inputMode="decimal" style={{ width: 80 }} disabled={vast} value={r.prijs_per_eenheid} onChange={e => zetRegel(i, 'prijs_per_eenheid')(e.target.value)} /></td>

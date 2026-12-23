@@ -31,6 +31,7 @@ import mail from './routes/mail.js';
 import producten from './routes/producten.js';
 import webshopbestellingen from './routes/webshopbestellingen.js';
 import vandaag from './routes/vandaag.js';
+import aankoopcategorieen from './routes/aankoopcategorieen.js';
 import { slankDossier } from './domein/dossiers.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -102,6 +103,7 @@ export function maakApp() {
   app.use('/api/voorraad',     voorraad);      // stap 3a
   app.use('/api/leveranciers', leveranciers);  // stap 3a/3b
   app.use('/api/inkoop/inlezen', inlezen);     // stap 3c (vóór /api/inkoop)
+  app.use('/api/inkoop/categorieen', aankoopcategorieen); // 24-12 (vóór /api/inkoop)
   app.use('/api/inkoop',       inkoop);        // stap 3b
   app.use('/api/bijlagen',     bijlagen);      // stap 3b
   app.use('/api/printers',     printers);      // stap 4
