@@ -165,3 +165,16 @@ test('C8. rolgewicht per artikel: 1 kg en 200 g van dezelfde kleur, naam, kostpr
   const put = await vraag('PUT', `/voorraad/artikelen/${groot.data.id}`, { type: 'filament', filament_type_id: t, kleur_id: k, rol_g: '250' });
   assert.equal(put.status, 200, JSON.stringify(put.data));
 });
+
+test('C9. verdachte prijs per kg (200 g-rol als 1 kg): melden, rolgewicht zetten, of bevestigen', async () => {
+  const t = groep('Sunlu', 'PLA+');
+  const a = artikel(t, 'Olijfgroen', 2, 2.62);
+  const b = artikel(t, 'Geel', 1, 3);
+  let n = (await vraag('GET', '/filament/catalogus')).data.nazicht.verdachte_prijs;
+  assert.ok(n.some(x => x.id === a && x.te_laag));
+  assert.equal((await vraag('PUT', `/voorraad/artikelen/${a}/rolgewicht`, { rol_g: 200 })).status, 200);
+  const pid = db().prepare('SELECT id FROM voorraad_partijen WHERE artikel_id = ?').get(b).id;
+  assert.equal((await vraag('POST', '/filament/catalogus/prijs-ok', { partijen: [pid] })).status, 200);
+  n = (await vraag('GET', '/filament/catalogus')).data.nazicht.verdachte_prijs;
+  assert.ok(!n.some(x => x.id === a || x.id === b), JSON.stringify(n));
+});

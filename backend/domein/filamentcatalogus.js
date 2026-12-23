@@ -80,7 +80,7 @@ export function voorstelKleur(naam) {
 // ── overzicht ───────────────────────────────────────────────────────────
 export function catalogus(db) {
   const vr = `(SELECT COALESCE(SUM(p.aantal_resterend), 0) FROM voorraad_partijen p WHERE p.artikel_id = a.id AND p.aantal_resterend > 0)`;
-  const artikelen = db.prepare(`SELECT a.id, a.gearchiveerd, a.filament_type_id, a.kleur_id, a.rol_g, t.merk_id, t.materiaal_id, m.naam merk, ma.naam materiaal, ma.basis mat_basis,
+  const artikelen = db.prepare(`SELECT a.id, a.gearchiveerd, a.filament_type_id, a.kleur_id, a.rol_g, COALESCE(a.rol_g, t.rolgewicht_g) rolgewicht, t.merk_id, t.materiaal_id, m.naam merk, ma.naam materiaal, ma.basis mat_basis,
       k.naam kleur, k.hex, k.basis kleur_basis, ${vr} voorraad,
       (SELECT COUNT(*) FROM voorraad_partijen p WHERE p.artikel_id = a.id AND p.aantal_resterend > 0 AND p.prijs_per_eenheid IS NULL) zonder_prijs,
       (SELECT COUNT(*) FROM dossier_regel_materialen x WHERE x.artikel_id = a.id) + (SELECT COUNT(*) FROM printopdracht_materialen x WHERE x.artikel_id = a.id) gebruik
@@ -143,6 +143,7 @@ export function catalogus(db) {
       ongebruikt: merken.filter(m => !m.prijsgroepen).length + materialen.filter(m => !m.prijsgroepen).length + kleuren.filter(k => !k.artikelen).length,
       dubbels: dubbels.length,
       zonder_prijs: artikelen.filter(a => a.zonder_prijs).map(a => ({ id: a.id, weergave: a.weergave, rollen: a.zonder_prijs })),
+      verdachte_prijs: verdachtePrijzen(db, artikelen),
     },
   };
 }
@@ -175,6 +176,31 @@ export function maakKleur(db, { naam, basis, officieel, hex } = {}) {
   return { id, naam: n, hex: h, basis: b0, officieel: v.officieel, bestond: false };
 }
 export const canoniekMerk = naam => MERKEN.find(c => c.toLowerCase() === tekst(naam).toLowerCase()) || tekst(naam);
+
+// ── verdachte prijs per kg (23-12) ──────────────────────────────────────
+// Aankoopprijs per rol ÷ rolgewicht: onder € 8/kg of boven € 60/kg is
+// verdacht — meestal een rolletje van 200 g dat als 1 kg ingeboekt staat,
+// of een prijs per kg/per verpakking. Per partij te bevestigen ("klopt").
+export const PRIJS_KG = { min: 8, max: 60 };
+const PRIJS_OK = 'filament_prijs_ok';   // instelling: [partij-id, …]
+const prijsOk = db => { try { return new Set(JSON.parse(db.prepare('SELECT waarde FROM instellingen WHERE sleutel = ?').get(PRIJS_OK)?.waarde || '[]')); } catch { return new Set(); } };
+export function verdachtePrijzen(db, artikelen) {
+  const ok = prijsOk(db);
+  const q = db.prepare('SELECT id, ontvangen_op, prijs_per_eenheid, aantal_ontvangen, aantal_resterend FROM voorraad_partijen WHERE artikel_id = ? AND prijs_per_eenheid IS NOT NULL ORDER BY ontvangen_op');
+  const uit = [];
+  for (const a of artikelen) {
+    if (!a.rolgewicht) continue;
+    const p = q.all(a.id).map(x => ({ ...x, per_kg: Math.round(x.prijs_per_eenheid / a.rolgewicht * 1000 * 100) / 100 }))
+      .filter(x => !ok.has(x.id) && (x.per_kg < PRIJS_KG.min || x.per_kg > PRIJS_KG.max));
+    if (p.length) uit.push({ id: a.id, weergave: a.weergave, rolgewicht: a.rolgewicht, eigen_rol: !!a.rol_g, partijen: p, te_laag: p.some(x => x.per_kg < PRIJS_KG.min) });
+  }
+  return uit;
+}
+export function bevestigPrijsOk(db, partijen) {
+  const s = prijsOk(db);
+  for (const id of (partijen || []).map(Number).filter(Boolean)) s.add(id);
+  db.prepare('INSERT INTO instellingen (sleutel, waarde) VALUES (?, ?) ON CONFLICT(sleutel) DO UPDATE SET waarde = excluded.waarde').run(PRIJS_OK, JSON.stringify([...s]));
+}
 
 // ── geen dubbel (bevestigd) ─────────────────────────────────────────────
 const GEEN_DUBBEL = 'filament_geen_dubbel';   // instelling: ["12-58", …] (artikel-id's, kleinste eerst)
