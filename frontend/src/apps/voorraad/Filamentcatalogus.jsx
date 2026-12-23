@@ -5,7 +5,7 @@ import { useOmgeving, Dialoog } from '../../schil/Omgeving.jsx';
 import { ControlePaneel, Laden, Fout, Tabs } from '../../schil/Weergaven.jsx';
 import { Link } from '../../schil/Schil.jsx';
 import { Kleurbol } from '../../components/FilamentKeuze.jsx';
-import { aantal } from '../../lib/formaat.js';
+import { aantal, euro, datum } from '../../lib/formaat.js';
 import PrijsInvullen from '../../components/PrijsInvullen.jsx';
 
 // 22-12: één beheerplek voor de filamentcatalogus. Merk · materiaal · soort
@@ -191,7 +191,7 @@ function Nazicht({ data, setTab, onSamen, herlaad }) {
   const { melding } = useOmgeving();
   const n = data.nazicht;
   const punt = (aantalX, tekst, tab) => (aantalX ? <li><b>{aantalX}</b> {tekst} {tab && <button type="button" className="btn klein ghost" onClick={() => setTab(tab)}>Bekijken</button>}</li> : null);
-  const alles = n.merken_voorstel + n.materialen_open + n.kleuren_open + n.kleuren_zonder_code + n.dubbels + n.zonder_prijs.length + n.merken_ontbreken.length;
+  const alles = n.merken_voorstel + n.materialen_open + n.kleuren_open + n.kleuren_zonder_code + n.dubbels + n.zonder_prijs.length + n.merken_ontbreken.length + (n.verdachte_prijs?.length || 0);
   return (
     <div>
       {!alles ? <p><b>Alles in orde.</b> Geen dubbels, alle namen nagekeken.</p> : (
@@ -204,6 +204,7 @@ function Nazicht({ data, setTab, onSamen, herlaad }) {
           {punt(n.kleuren_zonder_code, 'gebruikte kleur(en) zonder kleurcode', 'kleuren')}
           {punt(n.ongebruikt, 'ongebruikte naam/namen (wissen kan)')}
           {punt(n.zonder_prijs.length, 'artikel(en) met rollen zonder aankoopprijs (tellen als € 0 in de voorraadwaarde)')}
+          {punt(n.verdachte_prijs?.length || 0, 'artikel(en) met een verdachte prijs per kg (bv. een 200 g-rol als 1 kg ingeboekt)')}
         </ul>
       )}
       {!!data.dubbels.length && <h4 className="tussenkop">Mogelijk dubbele artikelen</h4>}
@@ -227,6 +228,26 @@ function Nazicht({ data, setTab, onSamen, herlaad }) {
         </div>
       ))}
       {!!data.dubbels.length && <p className="note">Zelfde merk, materiaal en basiskleur. Is het dezelfde rol? "Opnemen in…" brengt voorraad, aankopen, mutaties en gebruik samen in het andere artikel. Verschillende kleuren of producten? Kies "Geen dubbel: aparte kleuren", dan verdwijnt de groep uit deze lijst.</p>}
+      {!!n.verdachte_prijs?.length && <>
+        <h4 className="tussenkop">Verdachte prijs per kg</h4>
+        <p className="sub" style={{ marginTop: 0 }}>Aankoopprijs per rol ÷ rolgewicht onder € 8/kg of boven € 60/kg. Meestal een rolletje van 200 g dat als 1 kg staat, of een prijs die niet per rol is.</p>
+        {n.verdachte_prijs.map(a => (
+          <div key={a.id} className="fc-dubbel">
+            <div className="fc-dubbel-rij"><Link naar={`/voorraad/artikelen/${a.id}`}>{a.weergave}</Link><span className="sub">rolgewicht {aantal(a.rolgewicht)} g{a.eigen_rol ? '' : ' (prijsgroep)'}</span></div>
+            {a.partijen.map(p => <div key={p.id} className="sub" style={{ paddingLeft: 4 }}>{datum(p.ontvangen_op)}: {euro(p.prijs_per_eenheid)} per rol = <b>{euro(p.per_kg)}/kg</b> · {aantal(p.aantal_ontvangen)} ontvangen, {aantal(p.aantal_resterend)} over</div>)}
+            <div className="fc-dubbel-voet" style={{ gap: 6 }}>
+              {a.te_laag && a.rolgewicht !== 200 && <button type="button" className="btn klein primary" onClick={async () => {
+                try { await api.put(`/voorraad/artikelen/${a.id}/rolgewicht`, { rol_g: 200 }); melding(`${a.weergave}: rolgewicht 200 g.`); await herlaad(); } catch (e) { melding(e.message, 'fout'); }
+              }}>Is een 200 g-rol</button>}
+              <Link naar={`/voorraad/artikelen/${a.id}`} className="btn klein">Rolgewicht of prijs aanpassen</Link>
+              <button type="button" className="btn klein ghost" onClick={async () => {
+                try { await api.post('/filament/catalogus/prijs-ok', { partijen: a.partijen.map(p => p.id) }); melding('Bevestigd: wordt niet meer gemeld.'); await herlaad(); } catch (e) { melding(e.message, 'fout'); }
+              }}>Klopt</button>
+            </div>
+          </div>
+        ))}
+        <p className="note">Heb je van deze kleur ook rollen van 1 kg? Maak dan een tweede artikel met rolgewicht 200 en zet de voorraad juist; "Is een 200 g-rol" zet het hele artikel op 200 g.</p>
+      </>}
       {!!n.zonder_prijs.length && <>
         <h4 className="tussenkop">Rollen zonder aankoopprijs</h4>
         <p className="sub" style={{ marginTop: 0 }}>Vul de aankoopprijs per rol of stuk in, incl. btw (zoals op de factuur). Ze komt bij de partijen zonder prijs en, als die bij een aankoop horen, ook op die aankoopregel.</p>
