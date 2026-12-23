@@ -141,3 +141,27 @@ test('C7. nieuw artikel: telling (4) en rollen open (1) samen verwerken', async 
   assert.equal(r3.status, 400);
   assert.equal(rollen(a), 4);
 });
+
+test('C8. rolgewicht per artikel: 1 kg en 200 g van dezelfde kleur, naam, kostprijs, factuur "200g"', async () => {
+  const t = groep('CaiLab', 'PLA Silk');
+  const k = kleur('Koper (Brown copper)', '#b87333');
+  const groot = await vraag('POST', '/voorraad/artikelen', { type: 'filament', filament_type_id: t, kleur_id: k });
+  const klein = await vraag('POST', '/voorraad/artikelen', { type: 'filament', filament_type_id: t, kleur_id: k, rol_g: '200' });
+  assert.equal(klein.status, 201, JSON.stringify(klein.data));
+  assert.equal((await vraag('POST', '/voorraad/artikelen', { type: 'filament', filament_type_id: t, kleur_id: k, rol_g: '200' })).status, 400, 'dubbel 200 g');
+  // 1000 = het rolgewicht van de prijsgroep → zelfde als leeg → dubbel
+  assert.equal((await vraag('POST', '/voorraad/artikelen', { type: 'filament', filament_type_id: t, kleur_id: k, rol_g: 1000 })).status, 400);
+  ins('INSERT INTO voorraad_partijen (artikel_id, ontvangen_op, aantal_ontvangen, aantal_resterend, prijs_per_eenheid) VALUES (?, date(), 1, 1, 2.8)', klein.data.id);
+  const a = (await vraag('GET', `/voorraad/artikelen/${klein.data.id}`)).data;
+  assert.match(a.weergave, /\(200 g\)$/);
+  assert.equal(a.kost_per_kg, 14);
+  const { koppel } = await import('../domein/factuurherkenning.js');
+  const v = koppel(db(), { leverancier: { naam: 'CaiLab' }, regels: [
+    { soort: 'filament', omschrijving: 'CaiLab Silk PLA 200g Brown copper', merk: 'CaiLab', materiaal: 'PLA Silk', kleur: 'Koper (Brown copper)', aantal: 1, prijs_per_eenheid: 2.8 },
+    { soort: 'filament', omschrijving: 'CaiLab Silk PLA 1kg Brown copper', merk: 'CaiLab', materiaal: 'PLA Silk', kleur: 'Koper (Brown copper)', aantal: 1, prijs_per_eenheid: 14 }] });
+  assert.equal(v.regels[0].artikel_id, klein.data.id);
+  assert.equal(v.regels[1].artikel_id, groot.data.id);
+  // rolgewicht achteraf aanpassen (de fout van een 200 g-rol als 1 kg ingeboekt)
+  const put = await vraag('PUT', `/voorraad/artikelen/${groot.data.id}`, { type: 'filament', filament_type_id: t, kleur_id: k, rol_g: '250' });
+  assert.equal(put.status, 200, JSON.stringify(put.data));
+});

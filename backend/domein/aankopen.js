@@ -42,7 +42,7 @@ export function afgeleideStatus(aankoop, regels) {
 
 function leesRegels(db, aankoopId, zonderVoorraad = false) {
   return db.prepare(`
-    SELECT r.*, a.type AS artikel_type, a.naam AS artikel_naam, a.eenheid,
+    SELECT r.*, a.type AS artikel_type, a.naam AS artikel_naam, a.eenheid, a.rol_g,
       m.naam AS merk, mat.naam AS materiaal, k.naam AS kleur, k.hex AS kleur_hex,
       pm.naam AS ph_materiaal, pk.naam AS ph_kleur, pk.hex AS ph_kleur_hex,
       COALESCE((SELECT SUM(p.aantal_ontvangen) FROM voorraad_partijen p WHERE p.aankoop_regel_id = r.id), 0) AS ontvangen,
@@ -59,7 +59,7 @@ function leesRegels(db, aankoopId, zonderVoorraad = false) {
     .map(r => {
       const soort = r.artikel_id ? 'artikel' : r.plaatshouder_materiaal_id ? 'plaatshouder' : 'kost';
       const weergave = soort === 'artikel'
-        ? weergaveNaam({ type: r.artikel_type, naam: r.artikel_naam, merk: r.merk, materiaal: r.materiaal, kleur: r.kleur })
+        ? weergaveNaam({ type: r.artikel_type, naam: r.artikel_naam, merk: r.merk, materiaal: r.materiaal, kleur: r.kleur, rol_g: r.rol_g })
         : soort === 'plaatshouder' ? `${r.ph_materiaal}${r.ph_kleur ? ` · ${r.ph_kleur}` : ''} (merk nog onbekend)` : r.omschrijving;
       return {
         ...r, soort, weergave, ontvangen: rond(r.ontvangen), verbruikt: rond(r.verbruikt),

@@ -21,7 +21,7 @@
 import { raadKostSoort, geldigeKostSoort } from './kostsoort.js';
 import { maakKleur, maakMateriaal, canoniekMerk } from './filamentcatalogus.js';
 import { DomeinFout, optioneelGetal, rond } from './hulp.js';
-import { leesArtikelInvoer, maakArtikel, weergaveNaam } from './artikelen.js';
+import { leesArtikelInvoer, maakArtikel, weergaveNaam, zoekFilamentArtikel, gewichtUitTekst } from './artikelen.js';
 import { maakAankoop, bestel, ontvang, leesAankoop, werkPrijzenBij } from './aankopen.js';
 import { logGebeurtenis } from './historiek.js';
 
@@ -165,7 +165,9 @@ export function koppel(db, g) {
       const mat = zoekCompact(db, 'filament_materialen', r.materiaal);
       const kleur = zoekCompact(db, 'filament_kleuren', r.kleur);
       const pg = merk && mat ? db.prepare('SELECT id, verkoopprijs_per_kg FROM filament_types WHERE merk_id = ? AND materiaal_id = ?').get(merk.id, mat.id) : null;
-      const art = pg && kleur ? db.prepare(`SELECT id FROM artikelen WHERE type = 'filament' AND filament_type_id = ? AND kleur_id = ?`).get(pg.id, kleur.id) : null;
+      // 23-12: rolgewicht uit de omschrijving ("200g", "1kg") → het artikel met dat rolgewicht
+      const gram = gewichtUitTekst(basis.omschrijving);
+      const art = pg && kleur ? zoekFilamentArtikel(db, pg.id, kleur.id, gram) : null;
       const aangevuld = r._aangevuld?.length ? { aangevuld: r._aangevuld } : {};
       if (art) return { ...basis, ...aangevuld, status: 'voorstel', soort: 'artikel', artikel_id: art.id, artikel: artikelInfo(db, art.id) };
       return {
@@ -174,7 +176,7 @@ export function koppel(db, g) {
           merk_id: merk?.id ?? null, merk_naam: merk?.naam ?? tekst(r.merk),
           materiaal_id: mat?.id ?? null, materiaal_naam: mat?.naam ?? tekst(r.materiaal),
           kleur_id: kleur?.id ?? null, kleur_naam: kleur?.naam ?? tekst(r.kleur), kleur_hex: /^#[0-9a-f]{6}$/i.test(r.kleur_hex || '') ? r.kleur_hex : '#888888',
-          prijsgroep_bestaat: !!pg, verkoopprijs_per_kg: null,
+          prijsgroep_bestaat: !!pg, verkoopprijs_per_kg: null, rol_g: gram,
         },
       };
     }
@@ -324,10 +326,11 @@ function artikelVoorRegel(db, r, i) {
       const prijs = getal(f.verkoopprijs_per_kg, `${n}: verkoopprijs per kg (nieuwe prijsgroep)`, { verplicht: true });
       pg = Number(db.prepare('INSERT INTO filament_types (merk_id, materiaal_id, verkoopprijs_per_kg) VALUES (?,?,?)').run(merk, mat, prijs).lastInsertRowid);
     }
-    const bestaand = db.prepare(`SELECT id FROM artikelen WHERE type = 'filament' AND filament_type_id = ? AND kleur_id = ?`).get(pg, kleur);
+    const gram = Number(f.rol_g) > 0 ? Number(f.rol_g) : gewichtUitTekst(r.omschrijving);
+    const bestaand = zoekFilamentArtikel(db, pg, kleur, gram);
     if (bestaand) return bestaand.id;
     const cat = db.prepare(`SELECT id FROM categorieen WHERE ouder_id IS NULL AND naam = 'Filament' COLLATE NOCASE`).get()?.id ?? null;
-    return maakArtikel(db, leesArtikelInvoer({ type: 'filament', filament_type_id: pg, kleur_id: kleur, categorie_id: cat }), 'Aangemaakt via factuur inlezen');
+    return maakArtikel(db, leesArtikelInvoer({ type: 'filament', filament_type_id: pg, kleur_id: kleur, categorie_id: cat, rol_g: gram }), 'Aangemaakt via factuur inlezen');
   }
   throw new DomeinFout(`${n}: onbekend soort regel`);
 }

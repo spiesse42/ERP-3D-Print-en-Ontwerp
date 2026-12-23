@@ -14,7 +14,7 @@ export function naarFormulier(a, type = 'artikel') {
   if (!a) {
     return {
       type, wordt_gekocht: type !== 'dienst', wordt_verkocht: type === 'dienst', zelf_geprint: false,
-      categorie_id: '', naam: '', filament_type_id: '', kleur_id: '', eenheid: type === 'filament' ? 'rollen' : 'stuks',
+      categorie_id: '', naam: '', filament_type_id: '', kleur_id: '', rol_g: '', eenheid: type === 'filament' ? 'rollen' : 'stuks',
       verkoopprijs: '', inkoopprijs: '', marge_pct: '', productieprijs: '', vaste_prijs: false,
       min_voorraad: '', max_voorraad: '', locatie: '', notities: '', leveranciers: [],
     };
@@ -22,7 +22,7 @@ export function naarFormulier(a, type = 'artikel') {
   const s = v => (v == null ? '' : String(v));
   return {
     type: a.type, wordt_gekocht: !!a.wordt_gekocht, wordt_verkocht: !!a.wordt_verkocht, zelf_geprint: !!a.zelf_geprint,
-    categorie_id: s(a.categorie_id), naam: a.naam || '', filament_type_id: s(a.filament_type_id), kleur_id: s(a.kleur_id),
+    categorie_id: s(a.categorie_id), naam: a.naam || '', filament_type_id: s(a.filament_type_id), kleur_id: s(a.kleur_id), rol_g: naarInvoer(a.rol_g),
     eenheid: a.eenheid || 'stuks',
     verkoopprijs: naarInvoer(a.verkoopprijs), inkoopprijs: naarInvoer(a.inkoopprijs), marge_pct: naarInvoer(a.marge_pct),
     productieprijs: naarInvoer(a.productieprijs), vaste_prijs: !!a.vaste_prijs,
