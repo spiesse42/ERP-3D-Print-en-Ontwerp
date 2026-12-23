@@ -95,3 +95,20 @@ test('WD2. bestaande klant (e-mail) hergebruikt; zelf gekozen lijnen; afhaalpunt
   const k = db.prepare('SELECT naam, voornaam, straat FROM klanten WHERE id = ?').get(r3.klant_id);
   assert.deepEqual([k.naam, k.voornaam, k.straat], ['Jan', null, null], 'afhaalpunt is niet het adres van de klant');
 });
+
+test('WD3. product met twee platen en één gekozen kleur → filament op beide platen', async () => {
+  const db = getDb();
+  const wit = db.prepare(`SELECT a.id FROM artikelen a JOIN filament_kleuren k ON k.id = a.kleur_id WHERE a.type = 'filament' AND k.naam = 'Wit'`).get().id;
+  const pg = db.prepare('SELECT filament_type_id FROM artikelen WHERE id = ?').get(wit).filament_type_id;
+  const id = ok(await vraag('POST', '/voorraad/artikelen', { type: 'artikel', naam: 'Vaas WD3', zelf_geprint: true, wordt_verkocht: true, verkoopprijs: 15 }), 201).id;
+  db.prepare("UPDATE artikelen SET webshop_slug = 'vaas' WHERE id = ?").run(id);
+  ok(await vraag('PUT', `/productie/printprofiel/${id}`, { profiel: { platen: [
+    { printer_id: 1, tijd_min: 60, per_plaat: 1, materialen: [{ filament_type_id: pg, gram: 30 }] },
+    { printer_id: 1, tijd_min: 30, per_plaat: 1, materialen: [{ filament_type_id: pg, gram: 10 }] }] } }));
+  bewaarBestellingen(db, [{ id: 'wd3', created_at: '2026-12-24T10:00:00Z', customer_name: 'Test Drie', customer_email: 'drie@voorbeeld.be', total: 15, shipping_price: 0,
+    items: [{ slug: 'vaas', name: 'Vaas', quantity: 1, price: 15, color: 'Oud roze' }] }]);
+  const r = ok(await vraag('POST', '/webshopbestellingen/wd3/dossier', {}), 201);
+  assert.equal(r.waarschuwingen.length, 0, JSON.stringify(r.waarschuwingen));
+  const d = ok(await vraag('GET', `/dossiers/${r.dossier_id}`));
+  assert.deepEqual(d.regels.map(x => x.materialen), [[{ artikel_id: wit, gram: 30 }], [{ artikel_id: wit, gram: 10 }]]);
+});

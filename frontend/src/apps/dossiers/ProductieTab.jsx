@@ -11,6 +11,7 @@ import { StatusBadge } from '../productie/PrintersLive.jsx';
 import { api, BASE } from '../../lib/api.js';
 import { datumTijd } from '../../lib/formaat.js';
 import RunFoto from '../../components/RunFoto.jsx';
+import FilamentTekort from '../../components/FilamentTekort.jsx';
 
 // Productie van een dossier (stap 6b): per printregel de printopdrachten,
 // hoeveel stuks er goed zijn en wat er nog gepland staat. Klaar = elke
@@ -147,7 +148,7 @@ export default function ProductieTab({ d, vuil, herlaad }) {
                     {x.opdrachten.map(o => (
                       <tr key={o.id} className="row" tabIndex={0} onClick={() => setDialoog({ soort: 'open', o })} onKeyDown={e => { if (e.key === 'Enter') setDialoog({ soort: 'open', o }); }}>
                         <td onClick={e => e.stopPropagation()}>{kiesbaar(o) && <input type="checkbox" aria-label={`${o.naam} aanvinken (samen op één plaat)`} title="Aanvinken om samen op één plaat te zetten" checked={!!kies[o.id]} onChange={e => setKies(k => ({ ...k, [o.id]: e.target.checked }))} />}</td>
-                        <td>{o.naam}<PlaatBadge o={o} />{o.slicer_bijlage_id && <div className="sub"><a href={`${BASE}/bijlagen/bestand/${o.slicer_bijlage_id}`} onClick={e => e.stopPropagation()} title="Slicerbestand downloaden (openen in Bambu Studio)">{o.slicer_bestandsnaam || 'slicerbestand'}</a>{o.slicer_plaat ? ` · plaat ${o.slicer_plaat}` : ''}</div>}</td>
+                        <td>{o.naam}<PlaatBadge o={o} /><FilamentTekort o={o} />{o.slicer_bijlage_id && <div className="sub"><a href={`${BASE}/bijlagen/bestand/${o.slicer_bijlage_id}`} onClick={e => e.stopPropagation()} title="Slicerbestand downloaden (openen in Bambu Studio)">{o.slicer_bestandsnaam || 'slicerbestand'}</a>{o.slicer_plaat ? ` · plaat ${o.slicer_plaat}` : ''}</div>}</td>
                         <td>{o.printer}</td>
                         <td className="r num">{o.status === 'voltooid' ? `${aantal(o.aantal_goed)} / ${aantal(o.aantal)}` : aantal(o.aantal)}</td>
                         <td className="r num">{o.runs.length || ''}</td>
@@ -225,7 +226,7 @@ function RunKiezen({ o, onSluit, onKlaar }) {
   return (
     <Dialoog titel={`Run koppelen aan "${o.naam}"`} breed onSluit={onSluit} voet={<button type="button" className="btn" onClick={onSluit}>Sluiten</button>}>
       {runs === null ? <p className="sub">Runs laden…</p> : !runs.length ? (
-        <p className="sub">Er zijn geen niet-gekoppelde runs van de laatste 7 dagen. Start de print op de printer: de run verschijnt binnen enkele seconden (Productie → Printers live).</p>
+        <p className="sub">Er zijn geen niet-gekoppelde runs van de laatste 7 dagen. Start de print op de printer: de run verschijnt binnen enkele seconden (Productie → Printers nu).</p>
       ) : (
         <div className="tabelvak">
           <table className="mini">

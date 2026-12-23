@@ -55,6 +55,14 @@ Bijgehouden tijdens de ontwikkeling. Wat hier staat is (nog) niet gebouwd.
   het webshoppalet, onthouden) → printregels per letter × kleur. Tab Letters: per kleur met
   voortgang, inpaklijst per naam, afdrukken.
 
+## Gebouwd: workflow (24-12-2026)
+
+- Startscherm **Vandaag**: printen per printer, runs te koppelen, filament te weinig, offertes
+  (opvolgen na 7 dagen), leveren/afrekenen, onbetaald, webshop en facturen in bulk.
+- Filament te weinig voor de open printopdrachten: badge bij de opdracht (Printopdrachten en
+  dossier → Productie) en in Te bestellen ("nodig voor prints"). Open rollen tellen voor de helft.
+- Inleeswachtrij: tijdelijke Gemini-fouten worden later automatisch opnieuw geprobeerd.
+
 ## Ideeën / later
 
 - ~~Onderdelen bij een klantdossier dat een product print~~ — gebouwd 24-10 (prijs + levering).
@@ -66,9 +74,8 @@ Bijgehouden tijdens de ontwikkeling. Wat hier staat is (nog) niet gebouwd.
 
 1. ~~Onderdelen afboeken bij afrekenen zonder pakbon~~ — gebouwd 24-10 (het geprinte deel gaat mee op de automatische pakbon).
 2. ~~Printregel bewaren als printprofiel van het product~~ — gebouwd 24-10 (knop bij de printregel, slicerbestand mee).
-3. Voorraad → Mutaties: kolom "Bron" met een link naar de verkoop, levering, printopdracht of aankoop.
+3. ~~Voorraad → Mutaties: kolom "Bron"~~ — gebouwd 24-12.
 4. ~~Eén kost per stuk~~ — gebouwd 24-10 (gemeten, anders geschat, anders zelf ingevuld; artikel, Artikelen, Producten).
-5. Productie → "Printers" (live) heet hetzelfde als Instellingen → "Printers" (instellingen):
-   eerste hernoemen naar "Live" of "Printers nu".
-6. Webshopbestelling met een kleurkeuze → filament meegeven aan de printopdracht.
-7. Opruimen: oude, ongebruikte frontendbestanden (`frontend/src/pages/*`, `App.css`, `index.css`).
+5. ~~Productie → "Printers" hernoemen~~ — gebouwd 24-12 ("Printers nu").
+6. ~~Webshopbestelling met een kleurkeuze → filament~~ — al gebouwd (11-10, één plaat); 24-12 ook bij producten met meerdere platen.
+7. ~~Opruimen oude frontendbestanden~~ — gebouwd 24-12.

@@ -65,6 +65,8 @@ test('G1. eerste levering: deels, voorraad FIFO eraf, pakbon PB-…-001', async 
   assert.equal(await voorraad(hond), 1);
   const m = getDb().prepare(`SELECT * FROM voorraad_mutaties WHERE artikel_id = ? AND reden = 'levering'`).all(hond);
   assert.equal(m.length, 1); assert.equal(m[0].aantal, -4); assert.equal(m[0].bron_type, 'levering_regel');
+  const lijst = (await vraag('GET', `/voorraad/mutaties?artikel_id=${hond}&reden=levering`)).data;
+  assert.deepEqual(lijst[0].bron, { label: `Levering PB-${jaar}-001`, pad: `/dossiers/${d.id}?tab=leveringen` }, 'bron klikbaar in Mutaties');
   assert.deepEqual(d.leverbaar.map(x => x.rest), [1, 0, 3]);
 });
 

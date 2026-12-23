@@ -20,7 +20,7 @@ export default function Mutaties() {
   const rijen = useMemo(() => {
     if (!data) return [];
     const q = zoek.trim().toLowerCase();
-    return data.filter(m => (!reden || m.reden === reden) && (!q || [m.weergave, m.notitie].some(v => String(v || '').toLowerCase().includes(q))));
+    return data.filter(m => (!reden || m.reden === reden) && (!q || [m.weergave, m.notitie, m.bron?.label].some(v => String(v || '').toLowerCase().includes(q))));
   }, [data, zoek, reden]);
 
   const kolommen = [
@@ -30,6 +30,7 @@ export default function Mutaties() {
     { kop: 'Aantal', klasse: 'r num', cel: m => <b className={m.aantal > 0 ? 'plus' : 'min'}>{m.aantal > 0 ? '+' : '−'}{aantal(Math.abs(m.aantal))}</b> },
     { kop: 'Prijs/eenheid', klasse: 'r num', cel: m => euro(m.prijs_per_eenheid) },
     { kop: 'Notitie', cel: m => m.notitie || <span className="sub">—</span> },
+    { kop: 'Bron', cel: m => (m.bron ? <a href="#" onClick={e => { e.preventDefault(); e.stopPropagation(); navigeer(m.bron.pad); }}>{m.bron.label}</a> : <span className="sub">—</span>) },
   ];
   const facetten = [];
   if (artikelId && data?.[0]) facetten.push({ label: data[0].weergave, onWeg: () => setParams({}) });
@@ -49,7 +50,7 @@ export default function Mutaties() {
           kaart={m => ({
             titel: <ArtikelNaam a={m} />,
             rechts: <b className={`num ${m.aantal > 0 ? 'plus' : 'min'}`}>{m.aantal > 0 ? '+' : '−'}{aantal(Math.abs(m.aantal))}</b>,
-            regel: m.notitie, onder: `${REDEN_LABEL[m.reden]} · ${datumTijd(m.tijdstip)}`, badge: null,
+            regel: m.notitie, onder: `${REDEN_LABEL[m.reden]} · ${datumTijd(m.tijdstip)}${m.bron ? ` · ${m.bron.label}` : ''}`, badge: null,
           })}
           leeg={data.length === 0 ? <><b>Nog geen voorraadbewegingen.</b>Boek voorraad in via een artikel (tabblad Voorraad).</> : <><b>Niets gevonden.</b>Pas je zoekopdracht of filter aan.</>} />
       )}

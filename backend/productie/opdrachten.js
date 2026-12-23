@@ -11,6 +11,7 @@
 // - status afgeleid: gepland / bezig / te_bevestigen / voltooid / mislukt /
 //   geannuleerd
 // - werkbon: enkel GESLAAGDE runs (optie A, 25-09); mislukte = kost voor jou
+import { filamentNodig } from '../domein/filamentnodig.js';
 import { DomeinFout, getTarieven } from '../domein/hulp.js';
 import { logGebeurtenis } from '../domein/historiek.js';
 import { boekIn } from '../domein/voorraad.js';
@@ -64,10 +65,15 @@ function metRuns(db, lijst) {
   const mat = db.prepare(MATERIAAL_SQL('dossier_regel_materialen', 'regel_id'));
   const matLos = db.prepare(MATERIAAL_SQL('printopdracht_materialen', 'printopdracht_id'));
   const t = getTarieven(db);
+  const nodig = lijst.some(o => !o.voltooid_op && !o.geannuleerd_op) ? filamentNodig(db) : new Map();   // 24-12
   return lijst.map(o => {
     const runs = runsVan.all(o.plaat_groep ?? o.id);
     const uit = { ...o, status: statusVan(o, runs), runs: runs.map(r => ({ id: r.id, uitkomst: r.uitkomst, gestart_op: r.gestart_op, geeindigd_op: r.geeindigd_op, kwh: r.kwh, printer_id: r.printer_id, gewicht_g: r.gewicht_g ?? null, kost: runKost(db, r, t) })),
       materialen: o.dossier_regel_id ? mat.all(o.dossier_regel_id) : matLos.all(o.id) };
+    // 24-12: filament dat niet volstaat voor alle open opdrachten samen
+    uit.filament_tekort = o.voltooid_op || o.geannuleerd_op || o.filament_klant ? [] : uit.materialen
+      .map(m => nodig.get(m.artikel_id)).filter(x => x && x.tekort_g > 0)
+      .map(x => ({ artikel_id: x.artikel_id, naam: x.naam, tekort_g: x.tekort_g, nodig_g: x.nodig_g, beschikbaar_g: x.beschikbaar_g, besteld_rollen: x.besteld_rollen }));
     uit.kost_schatting = schatOpdracht(db, uit);   // 08-10: geschatte productiekost
     // 05-12: gepland (gcode/regel) ↔ gemeten (geslaagde runs)
     uit.vergelijking = uit.dossier_regel_id || uit.materialen.length ? vergelijkOpdracht(db, uit, uit.kost_schatting) : null;

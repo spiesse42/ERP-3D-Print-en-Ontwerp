@@ -3,6 +3,7 @@ import { APPS } from '../apps.js';
 import { api } from '../lib/api.js';
 import { Link } from './Schil.jsx';
 import Icoon from './Icoon.jsx';
+import Vandaag from './Vandaag.jsx';
 
 function groet() {
   const u = new Date().getHours();
@@ -37,6 +38,7 @@ export default function Startscherm() {
     <div className="home-wrap">
       <h1>{groet()}, Spiesse</h1>
       <p>{vandaag.charAt(0).toUpperCase() + vandaag.slice(1)}</p>
+      <Vandaag />
       <div className="tiles">
         {APPS.map(a => (
           <Link key={a.id} naar={`/${a.id}`} className={`tile${a.klaar ? '' : ' later'}`}>

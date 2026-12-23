@@ -145,15 +145,21 @@ export function maakDossierUitBestelling(db, bestellingId, { items = null, kleur
           continue;
         }
         const platen = stukPlaten(a.profiel);
-        // filament van de gekozen kleur(en): enkel bij één plaat, en als elke kleur gekend is
+        // filament van de gekozen kleur(en), als elke kleur gekend is. 24-12: ook
+        // bij meerdere platen: de verschillende filamenten van het profiel (in
+        // volgorde) ↔ de gekozen kleuren; één kleur → op alle platen.
         const kleurIds = (i.kleur_info || []).map(k => (k.filament ? filament.get(norm(k.filament)) : null));
-        const kleurOk = platen.length === 1 && kleurIds.length > 0 && kleurIds.every(Boolean) && kleurIds.length === (platen[0].materialen || []).length;
+        const sleutel = (m, j) => (m.artikel_id ? `a${m.artikel_id}` : m.filament_type_id ? `t${m.filament_type_id}` : `p${j}`);
+        const profielFil = [...new Set(platen.flatMap(x => (x.materialen || []).map(sleutel)))];
+        const perPlaats = platen.length === 1 && kleurIds.length === (platen[0].materialen || []).length;   // zoals vroeger
+        const kleurOk = kleurIds.length > 0 && kleurIds.every(Boolean) && (perPlaats || kleurIds.length === profielFil.length);
+        const kleurVan = (m, j) => (perPlaats ? kleurIds[j] : kleurIds[profielFil.indexOf(sleutel(m, j))]);
         if (i.kleuren.length && !kleurOk) waarschuwingen.push(`"${a.naam}": kies het filament voor ${i.kleuren.join(' / ')} zelf (niet automatisch herkend).`);
         const slicer = a.profiel.slicer_bijlage_id ? kopieer(a.id, a.profiel.slicer_bijlage_id) : null;
         regelsUitProfiel(a.profiel, Number(i.aantal) || 1, omschrijving).forEach((x, k) => {
           const { laatste, ...r } = x;
           regels.push({ ...r, type: 'printen', aantal: i.aantal,
-            materialen: kleurOk ? r.materialen.map((m, j) => ({ artikel_id: kleurIds[j], gram: m.gram })) : r.materialen,
+            materialen: kleurOk ? r.materialen.map((m, j) => ({ artikel_id: kleurVan(m, j) ?? m.artikel_id, gram: m.gram })) : r.materialen,
             artikel_id: laatste ? a.id : null, plaat_van: laatste ? null : a.id, handmatig_bedrag: laatste ? bedrag : 0,
             ...(slicer ? { slicer_bijlage_id: slicer, slicer_plaat: platen[k]?.slicer_plaat ?? null } : {}) });
         });

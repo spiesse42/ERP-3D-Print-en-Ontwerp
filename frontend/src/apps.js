@@ -6,7 +6,7 @@ export const APPS = [
   { id: 'verkoop',      naam: 'Verkoop',      icoon: 'bon',      kleur: '#a23b5c', klaar: true,
     menu: [['', 'Overzicht'], ['webshop', 'Webshop'], ['nieuw', 'Nieuwe verkoop']] },
   { id: 'productie',    naam: 'Productie',    icoon: 'nozzle',   kleur: '#3a6ea8', klaar: true,
-    menu: [['', 'Printers'], ['opdrachten', 'Printopdrachten'], ['runs', 'Runs']] },
+    menu: [['', 'Printers nu'], ['opdrachten', 'Printopdrachten'], ['runs', 'Runs']] },
   { id: 'inkoop',       naam: 'Inkoop',       icoon: 'kar',      kleur: '#6b7d3a', klaar: true,
     menu: [['aankopen', 'Aankopen'], ['inlezen', 'Factuur / bestelbon inlezen'], ['bulk', 'Facturen in bulk'], ['leveranciers', 'Leveranciers']] },
   { id: 'voorraad',     naam: 'Voorraad',     icoon: 'spoel',    kleur: '#8a5a2b', klaar: true,
