@@ -111,3 +111,36 @@ export function ruimSlicerbestandenOp(maanden = 6) {
   for (const b of oud) { try { fs.unlinkSync(path.join(map, b.pad)); } catch { /* al weg */ } }
   return { aantal: oud.length, grootte: oud.reduce((t, x) => t + (x.grootte || 0), 0) };
 }
+
+// ── Databank: grootte per tabel en oude wattmetingen dunnen (24-12) ─────
+// De printerwachter bewaart elke 15 s het verbruik van een lopende print.
+// Na afloop staat de kWh in de run; de fijne metingen dienen dan enkel nog
+// voor de grafiek en "run splitsen". Runs die al langer dan DUN_DAGEN
+// afgelopen zijn: één meting per minuut volstaat (≈ 4× kleiner).
+export const DUN_DAGEN = 60;
+const DUNBAAR = `FROM wattmetingen w JOIN printruns r ON r.id = w.run_id
+  WHERE r.geeindigd_op IS NOT NULL AND r.geeindigd_op < datetime('now', ?)
+  AND w.rowid NOT IN (SELECT MIN(w2.rowid) FROM wattmetingen w2 JOIN printruns r2 ON r2.id = w2.run_id
+    WHERE r2.geeindigd_op IS NOT NULL AND r2.geeindigd_op < datetime('now', ?) GROUP BY w2.run_id, substr(w2.tijdstip, 1, 16))`;
+export function databankInfo() {
+  const db = getDb();
+  const pad = databankPad();
+  let grootte = null;
+  try { grootte = pad && pad !== ':memory:' ? fs.statSync(pad).size : null; } catch { /* onbekend */ }
+  let tabellen = [];
+  try {
+    tabellen = db.prepare(`SELECT name, SUM(pgsize) grootte FROM dbstat GROUP BY name ORDER BY grootte DESC LIMIT 8`).all();
+  } catch { /* dbstat niet beschikbaar */ }
+  const grens = `-${DUN_DAGEN} days`;
+  return { grootte, tabellen, wattmetingen: db.prepare('SELECT COUNT(*) n FROM wattmetingen').get().n,
+    dunbaar: db.prepare(`SELECT COUNT(*) n ${DUNBAAR}`).get(grens, grens).n, dun_dagen: DUN_DAGEN };
+}
+export function ruimDatabankOp() {
+  const db = getDb();
+  const voor = databankInfo().grootte;
+  const grens = `-${DUN_DAGEN} days`;
+  const weg = db.prepare(`DELETE FROM wattmetingen WHERE rowid IN (SELECT w.rowid ${DUNBAAR})`).run(grens, grens).changes;
+  db.exec('VACUUM');
+  try { db.pragma('wal_checkpoint(TRUNCATE)'); } catch { /* geen WAL */ }
+  return { verwijderd: weg, voor, na: databankInfo().grootte };
+}
