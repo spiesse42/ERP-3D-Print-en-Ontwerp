@@ -33,6 +33,9 @@ function InboekKeuze({ j, s, doe }) {
   );
 }
 
+// UTC-tijd uit de databank → lokaal uur
+const uur = t => new Date(`${String(t).replace(' ', 'T')}Z`).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit' });
+
 export default function FacturenBulk() {
   const { melding, bevestig, navigeer } = useOmgeving();
   const { data, fout, laden, herlaad } = useData('/inkoop/inlezen/wachtrij');
@@ -109,7 +112,9 @@ export default function FacturenBulk() {
                     <td>{s.factuurnummer || <span className="sub">—</span>}{s.datum && <div className="sub">{s.datum.split('-').reverse().join('/')}</div>}</td>
                     <td className="r num">{s.totaal != null ? euro(s.totaal) : <span className="sub">—</span>}</td>
                     <td>
-                      {g === 'bezig' ? <span className="badge b-neutral">{j.status === 'bezig' ? 'wordt gelezen…' : 'wacht'}</span>
+                      {g === 'bezig' ? (j.volgende_poging
+                        ? <><span className="badge b-warn">nieuwe poging om {uur(j.volgende_poging)}</span><div className="sub">{j.fout} (poging {j.pogingen + 1})</div></>
+                        : <span className="badge b-neutral">{j.status === 'bezig' ? 'wordt gelezen…' : 'wacht'}</span>)
                         : g === 'fout' ? <><span className="badge b-crit">niet gelukt</span><div className="sub">{j.fout}</div></>
                           : <><span className={`badge ${UITKOMST[g][0]}`} title={UITKOMST[g][2]}>{UITKOMST[g][1]}</span>
                             {s.aankoop && <div className="sub">{s.aankoop}{s.verschillen ? ` · ${s.verschillen} verschil${s.verschillen === 1 ? '' : 'len'}` : ''}{s.zonder_pdf ? ' · nog zonder PDF' : ''}</div>}
@@ -121,6 +126,7 @@ export default function FacturenBulk() {
                       {j.status === 'klaar' && s.inboekbaar && <InboekKeuze j={j} s={s} doe={doe} />}
                       {j.status === 'klaar' && <button type="button" className={`btn klein${s.inboekbaar ? '' : ' primary'}`} onClick={() => navigeer(`/inkoop/inlezen?wachtrij=${j.id}`)}>Nakijken</button>}
                       {j.status === 'klaar' && g === 'aanwezig_ok' && <button type="button" className="btn klein" onClick={() => doe(`/inkoop/inlezen/wachtrij/${j.id}/afhandelen`, 'Afgehandeld.', { pdf: true })}>Afhandelen</button>}
+                      {j.status === 'wacht' && j.volgende_poging && <button type="button" className="btn klein" onClick={() => doe(`/inkoop/inlezen/wachtrij/${j.id}/opnieuw`, 'Wordt nu opnieuw geprobeerd.')}>Nu proberen</button>}
                       {j.status === 'fout' && <button type="button" className="btn klein" onClick={() => doe(`/inkoop/inlezen/wachtrij/${j.id}/opnieuw`, 'Opnieuw in de wachtrij.')}>Opnieuw</button>}
                       {j.status !== 'bezig' && <button type="button" className="btn klein ghost" aria-label="Uit de lijst" title="Uit de lijst halen (niets inlezen)" onClick={async () => {
                         if (await bevestig({ titel: 'Uit de lijst', tekst: `"${j.bestandsnaam}" uit de lijst halen zonder in te lezen?`, bevestigLabel: 'Uit de lijst' })) {
