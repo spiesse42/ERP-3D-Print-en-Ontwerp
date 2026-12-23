@@ -365,7 +365,9 @@ export default function ArtikelFormulier() {
             <div>
               {t === 'filament' ? <>
                 <Veld label="Verkoopprijs"><span className="num">{groep ? `${euro(groep.verkoopprijs_per_kg)}/kg` : '—'}</span> <span className="sub">uit de prijsgroep</span></Veld>
-                <Veld label="Rolgewicht"><span className="num">{groep ? `${aantal(groep.rolgewicht_g)} g` : '—'}</span> <span className="sub">uit de prijsgroep</span></Veld>
+                <Veld label="Rolgewicht" id="a-rol" hint={`Leeg = ${groep ? `${aantal(groep.rolgewicht_g)} g uit de prijsgroep` : 'uit de prijsgroep'}. Bv. 200 voor de kleine CaiLab-rolletjes: dezelfde kleur kan als 1 kg én als 200 g bestaan.`}>
+                  <span className="unit"><input id="a-rol" className="inp num" inputMode="decimal" value={form.rol_g} onChange={e => zet('rol_g')(e.target.value)} placeholder={groep ? String(groep.rolgewicht_g) : '1000'} /><span>g per rol</span></span>
+                </Veld>
                 {!nieuw && <Veld label="Kostprijs"><span className="num">{art.kost_per_kg != null ? `${euro(art.kost_per_kg)}/kg` : '—'}</span> <span className="sub">{art.kost_per_kg != null ? `gemiddeld over de rollen op voorraad (${euro(art.gem_prijs)}/rol)` : 'nog geen rollen met een prijs'}</span></Veld>}
                 <p className="note">Prijsgroepen (prijs per kg) beheer je in <Link naar="/instellingen/materiaal">Instellingen → Materiaalprijzen</Link>; namen van merken, materialen en kleuren in <Link naar="/voorraad/filament">Voorraad → Filamentcatalogus</Link>.</p>
               </> : <>

@@ -9,6 +9,7 @@
 // dossiers, printopdrachten, printprofielen, historiek gaan mee).
 import { DomeinFout } from './hulp.js';
 import { logGebeurtenis } from './historiek.js';
+import { rolTekst } from './artikelen.js';
 
 const tekst = v => String(v ?? '').trim();
 const cap = s => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
@@ -79,14 +80,14 @@ export function voorstelKleur(naam) {
 // ── overzicht ───────────────────────────────────────────────────────────
 export function catalogus(db) {
   const vr = `(SELECT COALESCE(SUM(p.aantal_resterend), 0) FROM voorraad_partijen p WHERE p.artikel_id = a.id AND p.aantal_resterend > 0)`;
-  const artikelen = db.prepare(`SELECT a.id, a.gearchiveerd, a.filament_type_id, a.kleur_id, t.merk_id, t.materiaal_id, m.naam merk, ma.naam materiaal, ma.basis mat_basis,
+  const artikelen = db.prepare(`SELECT a.id, a.gearchiveerd, a.filament_type_id, a.kleur_id, a.rol_g, t.merk_id, t.materiaal_id, m.naam merk, ma.naam materiaal, ma.basis mat_basis,
       k.naam kleur, k.hex, k.basis kleur_basis, ${vr} voorraad,
       (SELECT COUNT(*) FROM voorraad_partijen p WHERE p.artikel_id = a.id AND p.aantal_resterend > 0 AND p.prijs_per_eenheid IS NULL) zonder_prijs,
       (SELECT COUNT(*) FROM dossier_regel_materialen x WHERE x.artikel_id = a.id) + (SELECT COUNT(*) FROM printopdracht_materialen x WHERE x.artikel_id = a.id) gebruik
     FROM artikelen a JOIN filament_types t ON t.id = a.filament_type_id JOIN filament_merken m ON m.id = t.merk_id
     JOIN filament_materialen ma ON ma.id = t.materiaal_id JOIN filament_kleuren k ON k.id = a.kleur_id WHERE a.type = 'filament'
     ORDER BY m.naam COLLATE NOCASE, ma.naam COLLATE NOCASE, k.naam COLLATE NOCASE`).all()
-    .map(a => ({ ...a, weergave: `${a.merk} ${a.materiaal} · ${a.kleur}` }));
+    .map(a => ({ ...a, weergave: `${a.merk} ${a.materiaal} · ${a.kleur}${a.rol_g ? ` (${rolTekst(a.rol_g)})` : ''}` }));
   const tel = (veld, id) => artikelen.filter(a => a[veld] === id);
   const som = l => Math.round(l.reduce((s, a) => s + a.voorraad, 0) * 1000) / 1000;
 
@@ -115,7 +116,7 @@ export function catalogus(db) {
   const sleutel = a => {
     const mb = a.mat_basis || voorstelMateriaal(a.materiaal)?.basis || a.materiaal;
     const kb = a.kleur_basis || voorstelKleur(a.kleur)?.basis || a.kleur;
-    return `${a.merk_id}|${String(mb).toLowerCase()}|${String(kb).toLowerCase()}`;
+    return `${a.merk_id}|${String(mb).toLowerCase()}|${String(kb).toLowerCase()}|${a.rol_g || ''}`;
   };
   const groepen = new Map();
   for (const a of artikelen) { const k = sleutel(a); groepen.set(k, [...(groepen.get(k) || []), a]); }
@@ -246,9 +247,9 @@ export function wis(db, wat, id) {
 // Elke functie geeft een verslag terug: { verhuisd, samengevoegd: [tekst] }
 function nieuwVerslag() { return { verhuisd: 0, samengevoegd: [] }; }
 const artikelNaam = (db, id) => {
-  const a = db.prepare(`SELECT m.naam merk, ma.naam materiaal, k.naam kleur, a.naam FROM artikelen a LEFT JOIN filament_types t ON t.id = a.filament_type_id
+  const a = db.prepare(`SELECT m.naam merk, ma.naam materiaal, k.naam kleur, a.naam, a.rol_g FROM artikelen a LEFT JOIN filament_types t ON t.id = a.filament_type_id
     LEFT JOIN filament_merken m ON m.id = t.merk_id LEFT JOIN filament_materialen ma ON ma.id = t.materiaal_id LEFT JOIN filament_kleuren k ON k.id = a.kleur_id WHERE a.id = ?`).get(id);
-  return a ? (a.naam || `${a.merk} ${a.materiaal} · ${a.kleur}`) : `#${id}`;
+  return a ? (a.naam || `${a.merk} ${a.materiaal} · ${a.kleur}${a.rol_g ? ` (${rolTekst(a.rol_g)})` : ''}`) : `#${id}`;
 };
 
 // printprofielen (JSON in artikelen.printprofiel) en onthouden letterkleuren
@@ -298,8 +299,8 @@ export function voegArtikelSamen(db, vanId, naarId, verslag = nieuwVerslag()) {
 export function voegPrijsgroepSamen(db, vanId, naarId, verslag = nieuwVerslag()) {
   const van = bestaat(db, 'filament_types', vanId, 'Prijsgroep'), naar = bestaat(db, 'filament_types', naarId, 'Prijsgroep');
   if (van.id === naar.id) return verslag;
-  for (const a of db.prepare(`SELECT id, kleur_id FROM artikelen WHERE type = 'filament' AND filament_type_id = ?`).all(van.id)) {
-    const doel = db.prepare(`SELECT id FROM artikelen WHERE type = 'filament' AND filament_type_id = ? AND kleur_id = ?`).get(naar.id, a.kleur_id);
+  for (const a of db.prepare(`SELECT id, kleur_id, rol_g FROM artikelen WHERE type = 'filament' AND filament_type_id = ?`).all(van.id)) {
+    const doel = db.prepare(`SELECT id FROM artikelen WHERE type = 'filament' AND filament_type_id = ? AND kleur_id = ? AND COALESCE(rol_g, 0) = COALESCE(?, 0)`).get(naar.id, a.kleur_id, a.rol_g);
     if (doel) voegArtikelSamen(db, a.id, doel.id, verslag);
     else { db.prepare('UPDATE artikelen SET filament_type_id = ? WHERE id = ?').run(naar.id, a.id); verslag.verhuisd += 1; }
   }
@@ -341,8 +342,8 @@ export function voegKleurSamen(db, vanId, naarId) {
   const van = bestaat(db, 'filament_kleuren', vanId, 'Kleur'), naar = bestaat(db, 'filament_kleuren', naarId, 'Kleur');
   if (van.id === naar.id) throw new DomeinFout('Kies een andere kleur.');
   const v = nieuwVerslag();
-  for (const a of db.prepare(`SELECT id, filament_type_id FROM artikelen WHERE type = 'filament' AND kleur_id = ?`).all(van.id)) {
-    const doel = db.prepare(`SELECT id FROM artikelen WHERE type = 'filament' AND filament_type_id = ? AND kleur_id = ?`).get(a.filament_type_id, naar.id);
+  for (const a of db.prepare(`SELECT id, filament_type_id, rol_g FROM artikelen WHERE type = 'filament' AND kleur_id = ?`).all(van.id)) {
+    const doel = db.prepare(`SELECT id FROM artikelen WHERE type = 'filament' AND filament_type_id = ? AND kleur_id = ? AND COALESCE(rol_g, 0) = COALESCE(?, 0)`).get(a.filament_type_id, naar.id, a.rol_g);
     if (doel) voegArtikelSamen(db, a.id, doel.id, v);
     else { db.prepare('UPDATE artikelen SET kleur_id = ? WHERE id = ?').run(naar.id, a.id); v.verhuisd += 1; }
   }

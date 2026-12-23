@@ -7,7 +7,7 @@ import { Router } from 'express';
 import { getDb } from '../db/index.js';
 import { DomeinFout, isFkFout, isUniekFout, rond } from '../domein/hulp.js';
 import { logGebeurtenis, beschrijfWijzigingen, wisHistoriek } from '../domein/historiek.js';
-import { leesArtikelen, leesArtikel, leesArtikelInvoer, leesLeveranciersInvoer, categoriePaden, maakArtikel, KOLOMMEN } from '../domein/artikelen.js';
+import { leesArtikelen, leesArtikel, leesArtikelInvoer, leesLeveranciersInvoer, categoriePaden, maakArtikel, KOLOMMEN , normaliseerRol } from '../domein/artikelen.js';
 import { boekIn, boekUit, corrigeer, teBestellen, REDENEN_IN, REDENEN_UIT } from '../domein/voorraad.js';
 import { kostPerKg } from '../productie/kost.js';
 import { kostVanArtikel } from './producten.js';
@@ -29,7 +29,7 @@ function metFouten(fn) {
 }
 function uniekTekst(e) {
   const m = e.message;
-  if (m.includes('artikelen.filament_type_id')) return 'Voor deze prijsgroep en kleur bestaat al een artikel';
+  if (m.includes('artikelen.filament_type_id') || m.includes('uq_artikelen_filament')) return 'Voor deze prijsgroep en kleur (en dit rolgewicht) bestaat al een artikel';
   if (m.includes('artikelen.naam')) return 'Er bestaat al een artikel of dienst met deze naam';
   if (m.includes('artikel_leveranciers')) return 'Deze productcode van de leverancier is al aan een ander artikel gekoppeld';
   if (m.includes('categorieen')) return 'Er bestaat al een categorie met deze naam op die plaats';
@@ -127,7 +127,7 @@ r.put('/artikelen/:id', metFouten((req, res) => {
   const id = idVan(req);
   const oud = db.prepare('SELECT * FROM artikelen WHERE id = ?').get(id);
   if (!oud) return res.status(404).json({ error: 'Artikel niet gevonden' });
-  const a = leesArtikelInvoer(req.body);
+  const a = normaliseerRol(db, leesArtikelInvoer(req.body));
   const lev = leesLeveranciersInvoer(req.body.leveranciers);
   if (a.type !== oud.type) {
     const gebruikt = db.prepare('SELECT (SELECT COUNT(*) FROM voorraad_mutaties WHERE artikel_id = ?) + (SELECT COUNT(*) FROM aankoop_regels WHERE artikel_id = ?) n').get(id, id).n;

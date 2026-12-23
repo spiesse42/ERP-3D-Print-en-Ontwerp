@@ -22,7 +22,7 @@ const rond = (v, n = 4) => Math.round(v * 10 ** n) / 10 ** n;
 // Inkoopprijs per kg van een filament (artikel = kleur) of een prijsgroep.
 export function kostPerKg(db, { artikel_id = null, filament_type_id = null }) {
   if (artikel_id) {
-    const a = db.prepare(`SELECT a.inkoopprijs, ft.rolgewicht_g FROM artikelen a JOIN filament_types ft ON ft.id = a.filament_type_id WHERE a.id = ?`).get(artikel_id);
+    const a = db.prepare(`SELECT a.inkoopprijs, COALESCE(a.rol_g, ft.rolgewicht_g) AS rolgewicht_g FROM artikelen a JOIN filament_types ft ON ft.id = a.filament_type_id WHERE a.id = ?`).get(artikel_id);
     if (!a) return null;
     const gem = db.prepare(`SELECT SUM(aantal_resterend * prijs_per_eenheid) / SUM(aantal_resterend) p FROM voorraad_partijen
       WHERE artikel_id = ? AND aantal_resterend > 0 AND prijs_per_eenheid IS NOT NULL`).get(artikel_id).p;
