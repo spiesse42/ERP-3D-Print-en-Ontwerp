@@ -10,6 +10,7 @@
 // als er meerdere stappen samen moeten slagen (de routes doen dat).
 
 import { DomeinFout, rond } from './hulp.js';
+import { filamentNodig } from './filamentnodig.js';
 import { leesArtikelen } from './artikelen.js';
 
 export const REDENEN_IN = ['ontvangst', 'productie', 'correctie'];
@@ -108,12 +109,18 @@ export function corrigeer(db, artikelId, nieuwAantal, notitie = null) {
 // Voorstel = aanvullen tot het maximum (of tot het minimum als er geen
 // maximum is). Filament: minimum/maximum van de prijsgroep, tenzij het
 // artikel (de kleur) een eigen waarde heeft.
+// 24-12: ook filament dat niet volstaat voor de open printopdrachten (en
+// niet al besteld is), ook als de minimumvoorraad nog niet bereikt is.
 export function teBestellen(db) {
+  const prints = filamentNodig(db);
+  const printTekort = a => { const x = prints.get(a.id); return x && x.tekort_g > 0 ? Math.max(x.rollen_bij - (a.besteld || 0), 0) : 0; };
   return leesArtikelen(db, { archief: '0' })
-    .filter(a => a.type !== 'dienst' && a.min_eff != null && a.voorraad + a.besteld + a.in_productie < a.min_eff - 1e-9)
+    .filter(a => a.type !== 'dienst' && ((a.min_eff != null && a.voorraad + a.besteld + a.in_productie < a.min_eff - 1e-9) || printTekort(a) > 0))
     .map(a => {
       const doel = a.max_eff ?? a.min_eff;
-      let voorstel = Math.max(doel - a.voorraad - a.besteld - a.in_productie, 0);
+      let voorstel = doel != null ? Math.max(doel - a.voorraad - a.besteld - a.in_productie, 0) : 0;
+      const voorPrints = printTekort(a);
+      voorstel = Math.max(voorstel, voorPrints);
       voorstel = (a.type === 'filament' || a.eenheid === 'stuks') ? Math.ceil(voorstel - 1e-9) : rond(voorstel);
       const lev = db.prepare(`SELECT al.*, l.naam AS leverancier FROM artikel_leveranciers al
         JOIN leveranciers l ON l.id = al.leverancier_id
@@ -126,6 +133,7 @@ export function teBestellen(db) {
         leverancier: lev?.leverancier ?? null,
         leverancier_code: lev?.productcode ?? null,
         leverancier_prijs: lev?.laatste_prijs ?? null,
+        voor_prints: voorPrints > 0 ? { rollen: voorPrints, tekort_g: prints.get(a.id).tekort_g, opdrachten: prints.get(a.id).opdrachten.length } : null,
       };
     });
 }
