@@ -5,8 +5,8 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { initDb, sluitDb, getDb } from '../db/index.js';
 import { maakApp } from '../app.js';
-import { vervangLezer } from '../integraties/gemini.js';
-import { wachtrijKlaar } from '../routes/inlezen.js';
+import { vervangLezer, GeminiFout } from '../integraties/gemini.js';
+import { wachtrijKlaar, startWachtrij } from '../routes/inlezen.js';
 import { AC_PRODUCTS } from './fixtures/gemini-antwoorden.js';
 
 let server, basis;
@@ -119,4 +119,30 @@ test('F4. kosten: licentie-factuur meteen afgesloten; printer = investering, apa
   assert.equal(o.totaal.investeringen, 699);
   assert.ok(o.totaal.kosten >= 12);
   assert.ok(o.maanden.find(m => m.maand === '2026-11').aankopen < 699, 'investering niet in de aankopen/winst');
+});
+
+test('F5. wachtrij: tijdelijke Gemini-fout → later automatisch opnieuw, wachtrij pauzeert', async () => {
+  const db = getDb();
+  db.prepare(`UPDATE inlees_wachtrij SET status = 'afgehandeld'`).run();
+  const nieuw = structuredClone(anders); nieuw.factuurnummer = 'HERHAAL-1';
+  let n = 0;
+  vervangLezer(async () => { n += 1; if (n === 1) throw new GeminiFout('Gemini weigert tijdelijk', { status: 429, tijdelijk: true }); return structuredClone(nieuw); });
+  const fd = new FormData();
+  for (const x of ['p.pdf', 'q.pdf']) fd.append('bestanden', new Blob(['%PDF-1.4 nep'], { type: 'application/pdf' }), x);
+  assert.equal((await fetch(`${basis}/inkoop/inlezen/wachtrij`, { method: 'POST', body: fd })).status, 201);
+  await wachtrijKlaar();
+  let rij = ok(await vraag('GET', '/inkoop/inlezen/wachtrij')).lijst;
+  const p = rij.find(j => j.bestandsnaam === 'p.pdf'), q = rij.find(j => j.bestandsnaam === 'q.pdf');
+  assert.equal(p.status, 'wacht'); assert.equal(p.pogingen, 1); assert.ok(p.volgende_poging); assert.match(p.fout, /tijdelijk/);
+  assert.equal(q.status, 'wacht', 'tweede factuur wacht mee (pauze)'); assert.equal(n, 1);
+  // tijd verstreken → beide gelezen, de uitgestelde eerst
+  db.prepare(`UPDATE inlees_wachtrij SET volgende_poging = datetime('now', '-1 minute') WHERE id = ?`).run(p.id);
+  startWachtrij(); await wachtrijKlaar();
+  rij = ok(await vraag('GET', '/inkoop/inlezen/wachtrij')).lijst;
+  assert.deepEqual(rij.filter(j => ['p.pdf', 'q.pdf'].includes(j.bestandsnaam)).map(j => j.status), ['klaar', 'klaar']);
+  // geen tijdelijke fout (bv. onleesbaar) → meteen 'fout'
+  vervangLezer(async () => { throw new GeminiFout('Gemini kon dit bestand niet verwerken (400).', { status: 400 }); });
+  const fd2 = new FormData(); fd2.append('bestanden', new Blob(['%PDF-1.4 nep'], { type: 'application/pdf' }), 'r.pdf');
+  await fetch(`${basis}/inkoop/inlezen/wachtrij`, { method: 'POST', body: fd2 }); await wachtrijKlaar();
+  assert.equal(ok(await vraag('GET', '/inkoop/inlezen/wachtrij')).lijst.find(j => j.bestandsnaam === 'r.pdf').status, 'fout');
 });

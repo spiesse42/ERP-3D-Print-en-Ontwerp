@@ -78,35 +78,60 @@ const samenvatting = (v, bestandsnaam) => ({ bestandsnaam, inboekbaar: !!inboekb
   verschillen: v.vergelijking?.verschillen?.length ?? v.mogelijk_dubbel?.vergelijking?.verschillen?.length ?? null, zonder_pdf: !!(v.vergelijking?.zonder_pdf) });
 
 // ── wachtrij: meerdere facturen tegelijk, één voor één gelezen ──────────
+// Tijdelijke Gemini-fouten (overbelast, limiet bereikt, time-out, geen
+// verbinding): de factuur blijft in de wachtrij en wordt later opnieuw
+// geprobeerd, met steeds langere pauzes (± 5 uur in totaal). Tijdens zo'n
+// pauze ligt de hele wachtrij stil: de volgende facturen zouden toch op
+// dezelfde fout botsen.
+export const HERHAAL_MINUTEN = [2, 5, 15, 30, 60, 60, 60, 60];
 let werker = null;
+let wekker = null;
 export function startWachtrij() {
   if (werker) return;
+  if (wekker) { clearTimeout(wekker); wekker = null; }
   const db = getDb();
   db.prepare(`UPDATE inlees_wachtrij SET status = 'wacht' WHERE status = 'bezig'`).run();   // onderbroken (herstart)
   // .finally loopt altijd ná de toewijzing (ook als er niets te doen is)
-  werker = verwerkWachtrij(db).finally(() => { werker = null; });
+  werker = verwerkWachtrij(db).finally(() => { werker = null; planVolgende(db); });
 }
+// wekker zetten voor de eerstvolgende uitgestelde poging
+function planVolgende(db) {
+  let r;
+  try { r = db.prepare(`SELECT MIN(volgende_poging) t FROM inlees_wachtrij WHERE status = 'wacht' AND volgende_poging IS NOT NULL`).get(); }
+  catch { return; }   // databank al gesloten (tests)
+  if (!r?.t) return;
+  const ms = Math.max(1000, new Date(`${r.t.replace(' ', 'T')}Z`).getTime() - Date.now() + 500);
+  wekker = setTimeout(() => { wekker = null; startWachtrij(); }, ms);
+  wekker.unref?.();
+}
+// enkel fouten bij Google of in de verbinding; niet een te lang document e.d.
+const tijdelijkeFout = e => !!e?.tijdelijk && (!!e.status || !!e.timeout || /verbinding/i.test(e.message || ''));
 async function verwerkWachtrij(db) {
-  {
-    {
-      for (;;) {
-        const job = db.prepare(`SELECT * FROM inlees_wachtrij WHERE status = 'wacht' ORDER BY id LIMIT 1`).get();
-        if (!job) break;
-        db.prepare(`UPDATE inlees_wachtrij SET status = 'bezig' WHERE id = ?`).run(job.id);
-        try {
-          const m = leesMeta(job.token);
-          if (!m) throw new Error('Het bestand is niet meer gevonden.');
-          const buffer = fs.readFileSync(path.join(tmpMap(), `${job.token}${m.ext}`));
-          const res = await leesBestand(db, job.token, { buffer, mimetype: m.mimetype, bestandsnaam: m.bestandsnaam, ext: m.ext });
-          fs.writeFileSync(path.join(tmpMap(), `${job.token}.res.json`), JSON.stringify(res));
-          db.prepare(`UPDATE inlees_wachtrij SET status = 'klaar', uitkomst = ?, samenvatting = ?, fout = NULL, gelezen_op = datetime('now') WHERE id = ?`)
-            .run(uitkomstVan(res.voorstel), JSON.stringify(samenvatting(res.voorstel, job.bestandsnaam)), job.id);
-        } catch (e) {
-          db.prepare(`UPDATE inlees_wachtrij SET status = 'fout', fout = ?, gelezen_op = datetime('now') WHERE id = ?`).run(String(e.message || e).slice(0, 500), job.id);
-        }
-        if (process.env.NODE_ENV !== 'test') await new Promise(r => setTimeout(r, 1500));   // Gemini niet overstelpen
+  for (;;) {
+    // uitgestelde facturen pas als hun tijd gekomen is; tijdens een pauze niets
+    const pauze = db.prepare(`SELECT 1 FROM inlees_wachtrij WHERE status = 'wacht' AND volgende_poging > datetime('now') LIMIT 1`).get();
+    if (pauze) break;
+    const job = db.prepare(`SELECT * FROM inlees_wachtrij WHERE status = 'wacht' ORDER BY (volgende_poging IS NULL), id LIMIT 1`).get();
+    if (!job) break;
+    db.prepare(`UPDATE inlees_wachtrij SET status = 'bezig' WHERE id = ?`).run(job.id);
+    try {
+      const m = leesMeta(job.token);
+      if (!m) throw new Error('Het bestand is niet meer gevonden.');
+      const buffer = fs.readFileSync(path.join(tmpMap(), `${job.token}${m.ext}`));
+      const res = await leesBestand(db, job.token, { buffer, mimetype: m.mimetype, bestandsnaam: m.bestandsnaam, ext: m.ext });
+      fs.writeFileSync(path.join(tmpMap(), `${job.token}.res.json`), JSON.stringify(res));
+      db.prepare(`UPDATE inlees_wachtrij SET status = 'klaar', uitkomst = ?, samenvatting = ?, fout = NULL, volgende_poging = NULL, gelezen_op = datetime('now') WHERE id = ?`)
+        .run(uitkomstVan(res.voorstel), JSON.stringify(samenvatting(res.voorstel, job.bestandsnaam)), job.id);
+    } catch (e) {
+      const tekst = String(e.message || e).slice(0, 500);
+      if (tijdelijkeFout(e) && job.pogingen < HERHAAL_MINUTEN.length) {
+        db.prepare(`UPDATE inlees_wachtrij SET status = 'wacht', fout = ?, pogingen = pogingen + 1, volgende_poging = datetime('now', ?) WHERE id = ?`)
+          .run(tekst, `+${HERHAAL_MINUTEN[job.pogingen]} minutes`, job.id);
+        break;   // pauze voor de hele wachtrij
       }
+      db.prepare(`UPDATE inlees_wachtrij SET status = 'fout', fout = ?, volgende_poging = NULL, gelezen_op = datetime('now') WHERE id = ?`).run(tekst, job.id);
     }
+    if (process.env.NODE_ENV !== 'test') await new Promise(r => setTimeout(r, 1500));   // Gemini niet overstelpen
   }
 }
 export const wachtrijKlaar = async () => { while (werker) await werker; };
@@ -155,7 +180,7 @@ r.get('/wachtrij/:id', (req, res) => {
   } catch (e) { fout404(res, e); }
 });
 r.post('/wachtrij/:id/opnieuw', (req, res) => {
-  try { const db = getDb(); const j = leesJob(db, req.params.id); db.prepare(`UPDATE inlees_wachtrij SET status = 'wacht', fout = NULL WHERE id = ?`).run(j.id); startWachtrij(); res.json({ ok: true }); }
+  try { const db = getDb(); const j = leesJob(db, req.params.id); if (j.status === 'bezig') throw new DomeinFout('Wordt nu gelezen, even geduld.'); db.prepare(`UPDATE inlees_wachtrij SET status = 'wacht', fout = NULL, pogingen = 0, volgende_poging = NULL WHERE id = ?`).run(j.id); startWachtrij(); res.json({ ok: true }); }
   catch (e) { fout404(res, e); }
 });
 // afhandelen zonder iets in te lezen (bv. "al aanwezig en klopt"); { pdf: true } = de PDF bij de aankoop zetten als die er nog geen heeft
