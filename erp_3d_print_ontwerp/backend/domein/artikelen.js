@@ -22,7 +22,7 @@ const SELECT = `
   SELECT a.*,
     m.naam AS merk, mat.naam AS materiaal, k.naam AS kleur, k.hex AS kleur_hex,
     mat.basis AS mat_basis, mat.soort AS mat_soort, k.basis AS kleur_basis, k.officieel AS kleur_officieel,
-    ft.verkoopprijs_per_kg, ft.rolgewicht_g, ft.min_rollen, ft.max_rollen,
+    ft.verkoopprijs_per_kg, COALESCE(a.rol_g, ft.rolgewicht_g) AS rolgewicht_g, ft.rolgewicht_g AS groep_rolgewicht_g, ft.min_rollen, ft.max_rollen,
     COALESCE(v.voorraad, 0) AS voorraad, v.waarde, v.met_prijs, v.partijen,
     COALESCE(b.besteld, 0) AS besteld, COALESCE(pr.in_productie, 0) AS in_productie,
     COALESCE(a.min_voorraad, CASE WHEN a.type = 'filament' THEN ft.min_rollen END) AS min_eff,
@@ -71,8 +71,10 @@ export function categoriePaden(db) {
   return pad;
 }
 
+// 23-12: eigen rolgewicht (bv. 200 g) zichtbaar in de naam
+export const rolTekst = g => (g ? (g >= 1000 && g % 1000 === 0 ? `${g / 1000} kg` : `${String(g).replace('.', ',')} g`) : '');
 export function weergaveNaam(a) {
-  if (a.type === 'filament') return `${a.merk ?? '?'} ${a.materiaal ?? '?'} · ${a.kleur ?? '?'}`;
+  if (a.type === 'filament') return `${a.merk ?? '?'} ${a.materiaal ?? '?'} · ${a.kleur ?? '?'}${a.rol_g ? ` (${rolTekst(a.rol_g)})` : ''}`;
   return a.naam;
 }
 
@@ -159,6 +161,7 @@ export function leesArtikelInvoer(body) {
     naam: tekst(body.naam),
     filament_type_id: null,
     kleur_id: null,
+    rol_g: null,
     eenheid: tekst(body.eenheid) || 'stuks',
     verkoopprijs: null, inkoopprijs: null, marge_pct: null, productieprijs: null,
     vaste_prijs: body.vaste_prijs ? 1 : 0,
@@ -174,6 +177,8 @@ export function leesArtikelInvoer(body) {
     if (!a.filament_type_id) throw new DomeinFout('Kies een prijsgroep (merk + type)');
     if (!a.kleur_id) throw new DomeinFout('Kies een kleur');
     a.naam = null; a.eenheid = 'rollen';
+    a.rol_g = getal(body.rol_g, 'Rolgewicht');   // leeg = rolgewicht van de prijsgroep
+    if (a.rol_g != null && a.rol_g <= 0) throw new DomeinFout('Rolgewicht moet groter dan 0 zijn (in gram)');
     a.wordt_gekocht = 1; a.wordt_verkocht = 0; a.zelf_geprint = 0; a.vaste_prijs = 0;
   } else {
     if (!a.naam) throw new DomeinFout('Naam is verplicht');
@@ -226,9 +231,30 @@ export function leesLeveranciersInvoer(lijst) {
 // Artikel aanmaken uit gevalideerde invoer (leesArtikelInvoer). Eén plaats,
 // gebruikt door het artikelformulier en door de factuurherkenning (3c).
 export const KOLOMMEN = ['type', 'wordt_gekocht', 'wordt_verkocht', 'zelf_geprint', 'categorie_id', 'naam', 'filament_type_id',
-  'kleur_id', 'eenheid', 'verkoopprijs', 'inkoopprijs', 'marge_pct', 'productieprijs', 'vaste_prijs',
+  'kleur_id', 'rol_g', 'eenheid', 'verkoopprijs', 'inkoopprijs', 'marge_pct', 'productieprijs', 'vaste_prijs',
   'min_voorraad', 'max_voorraad', 'locatie', 'notities'];
+// rolgewicht gelijk aan dat van de prijsgroep → leeg (geen apart artikel)
+export function normaliseerRol(db, a) {
+  if (a.type !== 'filament' || a.rol_g == null) return a;
+  const g = db.prepare('SELECT rolgewicht_g FROM filament_types WHERE id = ?').get(a.filament_type_id)?.rolgewicht_g;
+  return g != null && Math.abs(g - a.rol_g) < 1e-9 ? { ...a, rol_g: null } : a;
+}
+// filamentartikel voor prijsgroep + kleur (+ rolgewicht als gekend, bv. "200g" op de factuur)
+export function zoekFilamentArtikel(db, pgId, kleurId, gram = null) {
+  const l = db.prepare(`SELECT a.id, a.rol_g, COALESCE(a.rol_g, ft.rolgewicht_g) AS g FROM artikelen a JOIN filament_types ft ON ft.id = a.filament_type_id
+    WHERE a.type = 'filament' AND a.filament_type_id = ? AND a.kleur_id = ? ORDER BY a.rol_g IS NOT NULL, a.id`).all(pgId, kleurId);
+  if (gram) return l.find(x => Math.abs(x.g - gram) < 1e-9) || null;
+  return l[0] || null;
+}
+export function gewichtUitTekst(t) {
+  const m = String(t || '').match(/(\d+(?:[.,]\d+)?)\s*(kg|g|gr)\b/i);
+  if (!m) return null;
+  const g = parseFloat(m[1].replace(',', '.')) * (m[2].toLowerCase() === 'kg' ? 1000 : 1);
+  return g >= 50 && g <= 10000 ? g : null;
+}
+
 export function maakArtikel(db, a, tekst = null) {
+  a = normaliseerRol(db, a);
   const id = db.prepare(`INSERT INTO artikelen (${KOLOMMEN.join(',')}) VALUES (${KOLOMMEN.map(() => '?').join(',')})`)
     .run(...KOLOMMEN.map(k => a[k])).lastInsertRowid;
   logGebeurtenis(db, 'artikel', id, 'aangemaakt', tekst);
