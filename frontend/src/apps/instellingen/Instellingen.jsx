@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Navigate, useParams } from 'react-router-dom';
 import { api, BASE } from '../../lib/api.js';
 import { useData } from '../../schil/useData.js';
@@ -375,6 +375,14 @@ function Onderhoud() {
     catch (e) { melding(e.message, 'fout'); }
     setBezig(false);
   }
+  async function ruimDbOp() {
+    const d = data.databank;
+    if (!await bevestig({ titel: 'Databank opruimen', tekst: `${d.dunbaar.toLocaleString('nl-BE')} wattmetingen van prints die meer dan ${d.dun_dagen} dagen geleden klaar zijn, uitdunnen tot één per minuut en de databank comprimeren? Maak eerst een backup als je zeker wil zijn.`, bevestigLabel: 'Opruimen', annuleerLabel: 'Terug' })) return;
+    setBezig(true);
+    try { const r = await api.post('/onderhoud/databank-opruimen'); melding(`${r.verwijderd.toLocaleString('nl-BE')} metingen opgeruimd${r.voor != null ? ` (${mb(r.voor)} → ${mb(r.na)})` : ''}.`); await herlaad(); }
+    catch (e) { melding(e.message, 'fout'); }
+    setBezig(false);
+  }
   if (fout) return <Fout tekst={fout} />;
   if (!data) return <Laden />;
   const bij = data.bijlagen;
@@ -404,6 +412,16 @@ function Onderhoud() {
             ? <div><button type="button" className="btn" disabled={bezig} onClick={ruimOp}>{bij.opruimbaar.aantal} oude slicerbestand{bij.opruimbaar.aantal === 1 ? '' : 'en'} opruimen ({mb(bij.opruimbaar.grootte)})</button>
                 <div className="sub" style={{ marginTop: 4 }}>Van dossiers die al meer dan {bij.opruimbaar.maanden} maanden afgerekend, gratis geleverd, geannuleerd of samengevoegd zijn.</div></div>
             : <p className="sub" style={{ margin: 0 }}>Geen slicerbestanden van dossiers die al meer dan {bij.opruimbaar.maanden} maanden afgesloten zijn.</p>}
+        </>}
+        {data.databank && <>
+          <h4 className="tussenkop" style={{ margin: '8px 0 0' }}>Databank{data.databank.grootte != null ? ` (${mb(data.databank.grootte)})` : ''}</h4>
+          {data.databank.tabellen.length > 0 && <dl className="pwaarden" style={{ maxWidth: 520 }}>
+            {data.databank.tabellen.map(t => <Fragment key={t.name}><dt className="mono">{t.name}</dt><dd className="num">{mb(t.grootte)}</dd></Fragment>)}
+          </dl>}
+          <p className="note" style={{ margin: 0 }}>Wattmetingen: {data.databank.wattmetingen.toLocaleString('nl-BE')}. Van prints die meer dan {data.databank.dun_dagen} dagen geleden klaar zijn, volstaat één meting per minuut; het verbruik per run blijft gelijk.</p>
+          {data.databank.dunbaar > 0
+            ? <div><button type="button" className="btn" disabled={bezig} onClick={ruimDbOp}>Databank opruimen ({data.databank.dunbaar.toLocaleString('nl-BE')} oude metingen)</button></div>
+            : <p className="sub" style={{ margin: 0 }}>Niets op te ruimen.</p>}
         </>}
         {data.backups.length > 0 && (
           <div className="tabelvak">

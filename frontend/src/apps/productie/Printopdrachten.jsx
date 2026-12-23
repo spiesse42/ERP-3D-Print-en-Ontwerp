@@ -10,15 +10,16 @@ import { OpdrachtBadge, OpdrachtDialoog, BevestigDialoog, Herkomst, PlaatBadge }
 // Productie → Printopdrachten (stap 6b): de wachtrij per printer. Volgorde
 // met ↑/↓; de eerste open opdracht is het voorstel als de printer start.
 // Bevestigen (aantal goede stuks) na een geslaagde run.
+const dicht = o => o.status === 'voltooid' || o.status === 'geannuleerd';
+
 export default function Printopdrachten() {
   const [toon, setToon] = useState(() => onthoud('po-toon', 'open'));   // open | alle
   const { data, fout, laden, herlaad } = useData(`/productie/opdrachten${toon === 'open' ? '?open=1' : ''}`);
   const { melding } = useOmgeving();
   const [zoek, setZoek] = useState('');
   const [dialoog, setDialoog] = useState(null);   // { soort: 'nieuw' | 'open' | 'bevestig', o }
-  const lijst = data?.lijst || [];
+  const lijst = useMemo(() => data?.lijst || [], [data]);
   // open opdrachten eerst (wachtrij), daarna de afgesloten (recentste eerst)
-  const dicht = o => o.status === 'voltooid' || o.status === 'geannuleerd';
   const rijen = useMemo(() => lijst.filter(o => !zoek.trim()
     || `${o.naam} ${o.dossier_nummer || ''} ${o.dossier_titel || ''}`.toLowerCase().includes(zoek.trim().toLowerCase()))
     .sort((a, b) => (dicht(a) - dicht(b)) || (dicht(a) ? String(b.voltooid_op || b.geannuleerd_op).localeCompare(String(a.voltooid_op || a.geannuleerd_op)) : 0)), [lijst, zoek]);

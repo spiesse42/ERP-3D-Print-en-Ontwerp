@@ -9,6 +9,11 @@ import { startWachtrij } from './routes/inlezen.js';
 // Desktop-poortreservering. Aanpasbaar via de PORT-omgevingsvariabele.
 const PORT = process.env.PORT || 3010;
 
+// 24-12: vangnet — een onverwachte fout in een achtergrondtaak of async route
+// wordt gelogd; de add-on blijft draaien (Node 22 stopt anders het proces).
+process.on('unhandledRejection', (e) => console.error('[onverwachte fout]', e?.stack || e));
+process.on('uncaughtException', (e) => console.error('[onverwachte fout]', e?.stack || e));
+
 initDb();
 maakApp().listen(PORT, '0.0.0.0', () => {
   console.log(`ERP 3D Print & Ontwerp draait op poort ${PORT}`);

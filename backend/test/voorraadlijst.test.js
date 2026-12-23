@@ -76,3 +76,11 @@ test('V3. ontbrekende aankoopprijs invullen (per artikel en per partij)', async 
   assert.equal((await vraag('PUT', `/voorraad/partijen/${pid}/prijs`, { prijs: 0.1 })).status, 200);
   assert.equal((await vraag('PUT', `/voorraad/partijen/${pid}/prijs`, { prijs: 'x' })).status, 400);
 });
+
+test('V4. aankoop in januari ingelezen met ontvangstdatum in december telt mee op 31/12', async () => {
+  const a = ins(`INSERT INTO artikelen (type, wordt_gekocht, naam, eenheid) VALUES ('artikel', 1, 'Magneet 6 mm', 'stuks')`);
+  const p = ins(`INSERT INTO voorraad_partijen (artikel_id, ontvangen_op, aantal_ontvangen, aantal_resterend, prijs_per_eenheid) VALUES (?, '2026-12-28', 50, 50, 0.1)`, a);
+  ins(`INSERT INTO voorraad_mutaties (artikel_id, partij_id, aantal, reden, tijdstip) VALUES (?, ?, 50, 'ontvangst', '2027-01-05 09:00:00')`, a, p);
+  const l = (await vraag('GET', '/voorraad/voorraadlijst?datum=2026-12-31')).data;
+  assert.equal(l.regels.find(r => r.artikel_id === a)?.aantal, 50);
+});
