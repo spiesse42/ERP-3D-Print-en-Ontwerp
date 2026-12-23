@@ -174,7 +174,7 @@ export default function PrintersLive() {
   const open = (opd?.lijst || []).filter(o => !o.voltooid_op && !o.geannuleerd_op);
   return (
     <>
-      <ControlePaneel kruimels={[{ label: 'Printers' }]} acties={<>
+      <ControlePaneel kruimels={[{ label: 'Printers nu' }]} acties={<>
         <div className="segment" role="group" aria-label="Weergave">
           <button type="button" className={`btn klein${weergave === 'kaarten' ? ' actief' : ''}`} aria-pressed={weergave === 'kaarten'} onClick={() => kies('kaarten')}>Kaarten</button>
           <button type="button" className={`btn klein${weergave === 'rijen' ? ' actief' : ''}`} aria-pressed={weergave === 'rijen'} onClick={() => kies('rijen')}>Rijen</button>

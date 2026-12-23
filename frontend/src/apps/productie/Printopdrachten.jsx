@@ -6,6 +6,7 @@ import { ControlePaneel, Chip, Lijst, Laden, Fout } from '../../schil/Weergaven.
 import Icoon from '../../schil/Icoon.jsx';
 import { aantal } from '../../lib/formaat.js';
 import { OpdrachtBadge, OpdrachtDialoog, BevestigDialoog, Herkomst, PlaatBadge } from './opdracht.jsx';
+import FilamentTekort from '../../components/FilamentTekort.jsx';
 
 // Productie → Printopdrachten (stap 6b): de wachtrij per printer. Volgorde
 // met ↑/↓; de eerste open opdracht is het voorstel als de printer start.
@@ -35,7 +36,7 @@ export default function Printopdrachten() {
   const klaar = async () => { setDialoog(null); await herlaad(); };
   const kolommen = [
     { kop: '#', klasse: 'num', cel: o => { const i = (openPer.get(o.printer_id) || []).indexOf(o.id); return i >= 0 ? i + 1 : ''; } },
-    { kop: 'Opdracht', cel: o => <><b>{o.naam}</b><PlaatBadge o={o} /></> },
+    { kop: 'Opdracht', cel: o => <><b>{o.naam}</b><PlaatBadge o={o} /><FilamentTekort o={o} /></> },
     { kop: 'Voor', cel: o => <Herkomst o={o} /> },
     { kop: 'Stuks', klasse: 'r', cel: o => <span className="num">{o.status === 'voltooid' ? `${aantal(o.aantal_goed)} / ${aantal(o.aantal)}` : aantal(o.aantal)}</span> },
     { kop: 'Runs', klasse: 'r', cel: o => <span className="num">{o.runs.length || ''}</span> },
@@ -65,7 +66,7 @@ export default function Printopdrachten() {
       {fout ? <Fout tekst={fout} /> : !data && laden ? <Laden /> : (
         <Lijst kolommen={kolommen} sleutel={o => o.id} onOpen={o => setDialoog({ soort: 'open', o })}
           groepen={printers.map(([id, naam]) => ({ titel: naam, rijen: rijen.filter(o => o.printer_id === id) }))}
-          kaart={o => ({ titel: o.naam, rechts: <OpdrachtBadge status={o.status} />, regel: `${o.printer}${o.dossier_nummer ? ` · ${o.dossier_nummer}` : ''}`, onder: `${aantal(o.aantal)} stuks` })}
+          kaart={o => ({ titel: <>{o.naam}<FilamentTekort o={o} /></>, rechts: <OpdrachtBadge status={o.status} />, regel: `${o.printer}${o.dossier_nummer ? ` · ${o.dossier_nummer}` : ''}`, onder: `${aantal(o.aantal)} stuks` })}
           leeg={<><b>Geen {toon === 'open' ? 'open ' : ''}printopdrachten.</b>Plan een printopdracht vanuit een dossier (tabblad Productie) of maak een losse opdracht om op voorraad te printen.</>} />
       )}
       <p className="note" style={{ margin: '8px 16px' }}>Start je een print, dan stelt het ERP de eerste open opdracht van die printer voor. Koppelen doe je zelf op de printerkaart of onder Runs.</p>

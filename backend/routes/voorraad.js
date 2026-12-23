@@ -359,8 +359,32 @@ r.get('/mutaties', metFouten((req, res) => {
     LEFT JOIN filament_kleuren k ON k.id = a.kleur_id
     ${waar.length ? 'WHERE ' + waar.join(' AND ') : ''}
     ORDER BY mu.tijdstip DESC, mu.id DESC LIMIT ?`).all(...par, limiet);
-  res.json(rijen.map(m => ({ ...m, weergave: m.type === 'filament' ? `${m.merk} ${m.materiaal} · ${m.kleur}` : m.naam })));
+  const bron = bronZoeker(db);
+  res.json(rijen.map(m => ({ ...m, weergave: m.type === 'filament' ? `${m.merk} ${m.materiaal} · ${m.kleur}` : m.naam, bron: bron(m) })));
 }));
+// 24-12: waar een voorraadbeweging vandaan komt, als { label, pad } (klikbaar)
+function bronZoeker(db) {
+  const q = {
+    aankoop: db.prepare('SELECT id, nummer FROM aankopen WHERE id = ?'),
+    verkoop_regel: db.prepare('SELECT v.id, v.nummer FROM verkoop_regels r JOIN verkopen v ON v.id = r.verkoop_id WHERE r.id = ?'),
+    levering_regel: db.prepare('SELECT l.nummer, l.dossier_id FROM levering_regels r JOIN leveringen l ON l.id = r.levering_id WHERE r.id = ?'),
+    printopdracht: db.prepare('SELECT o.naam, r.dossier_id, d.nummer dossier_nummer FROM printopdrachten o LEFT JOIN dossier_regels r ON r.id = o.dossier_regel_id LEFT JOIN dossiers d ON d.id = r.dossier_id WHERE o.id = ?'),
+    printer: db.prepare('SELECT naam FROM printers WHERE id = ?'),
+  };
+  return m => {
+    const z = q[m.bron_type];
+    const x = z && m.bron_id != null ? z.get(m.bron_id) : null;
+    if (!x) return null;
+    switch (m.bron_type) {
+      case 'aankoop': return { label: `Aankoop ${x.nummer}`, pad: `/inkoop/aankopen/${x.id}` };
+      case 'verkoop_regel': return { label: `Verkoop ${x.nummer}`, pad: `/verkoop/${x.id}` };
+      case 'levering_regel': return { label: `Levering ${x.nummer}`, pad: `/dossiers/${x.dossier_id}?tab=leveringen` };
+      case 'printopdracht': return { label: x.dossier_nummer ? `Print ${x.dossier_nummer}` : `Print "${x.naam}"`, pad: x.dossier_id ? `/dossiers/${x.dossier_id}?tab=productie` : '/productie/opdrachten' };
+      case 'printer': return { label: `Printer ${x.naam}`, pad: '/productie' };
+      default: return null;
+    }
+  };
+}
 
 // ── Te bestellen ─────────────────────────────────────────────────────────
 r.get('/te-bestellen', metFouten((req, res) => res.json(teBestellen(getDb()))));

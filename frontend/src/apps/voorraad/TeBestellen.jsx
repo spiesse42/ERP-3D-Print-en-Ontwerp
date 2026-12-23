@@ -100,7 +100,7 @@ export default function TeBestellen() {
     { kop: 'Artikel', cel: a => <><ArtikelNaam a={a} />{a.leverancier_code && <div className="sub mono">{a.leverancier_code}</div>}</> },
     { kop: 'Voorraad', klasse: 'r num', cel: a => aantal(a.voorraad) },
     { kop: 'Besteld', klasse: 'r num', cel: a => (a.besteld || a.in_productie ? <>{a.besteld ? aantal(a.besteld) : ''}{a.in_productie ? <div className="sub">{aantal(a.in_productie)} in productie</div> : null}</> : <span className="sub">—</span>) },
-    { kop: 'Min – max', klasse: 'r num', cel: a => `${aantal(a.min_eff)} – ${a.max_eff == null ? '…' : aantal(a.max_eff)}` },
+    { kop: 'Min – max', klasse: 'r num', cel: a => <>{a.min_eff == null ? '—' : `${aantal(a.min_eff)} – ${a.max_eff == null ? '…' : aantal(a.max_eff)}`}{a.voor_prints && <div className="sub" title={`${a.voor_prints.tekort_g} g te weinig voor ${a.voor_prints.opdrachten} open printopdracht(en)`}>nodig voor prints</div>}</> },
     { kop: 'Voorstel', klasse: 'r num', cel: a => <b>{aantal(a.voorstel)} {eenheid(a.voorstel, a.eenheid)}</b> },
     { kop: 'Prijs', klasse: 'r num', cel: a => {
       if (a.actie === 'produceren') return <button type="button" className="btn klein" onClick={e => { e.stopPropagation(); setPrinten(a); }}>Printopdracht maken</button>; const p = a.leverancier_prijs ?? a.gem_prijs ?? a.inkoopprijs; return p == null ? <span className="sub">—</span> : <>{euro(p)}<div className="sub">± {euro(p * a.voorstel)}</div></>; } },
@@ -129,7 +129,7 @@ export default function TeBestellen() {
           <Lijst kolommen={kolommen} groepen={groepen} sleutel={a => a.id} onOpen={a => (a.actie === 'produceren' ? setPrinten(a) : navigeer(`/voorraad/artikelen/${a.id}`))}
             kaart={a => ({
               titel: <ArtikelNaam a={a} />, rechts: <b className="num">{aantal(a.voorstel)} {eenheid(a.voorstel, a.eenheid)}</b>,
-              regel: `Voorraad ${aantal(a.voorraad)}${a.besteld ? ` + ${aantal(a.besteld)} besteld` : ''} · min ${aantal(a.min_eff)}${a.max_eff != null ? ` · max ${aantal(a.max_eff)}` : ''}`,
+              regel: `Voorraad ${aantal(a.voorraad)}${a.besteld ? ` + ${aantal(a.besteld)} besteld` : ''}${a.min_eff != null ? ` · min ${aantal(a.min_eff)}` : ''}${a.max_eff != null ? ` · max ${aantal(a.max_eff)}` : ''}${a.voor_prints ? ` · ${a.voor_prints.tekort_g} g te weinig voor prints` : ''}`,
               onder: a.leverancier || (a.actie === 'produceren' ? 'Zelf printen · tik om te plannen' : 'Geen leverancier'),
               badge: gekozen.has(a.id) ? <span className="badge b-accent">gekozen</span> : null,
             })}
