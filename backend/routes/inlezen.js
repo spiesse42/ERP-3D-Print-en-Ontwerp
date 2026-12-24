@@ -79,9 +79,9 @@ export function uitkomstVan(v) {
 }
 // 23-12: in één klik inboeken kan als alles herkend is (geen nieuwe artikelen of filament),
 // het geen bestelbon is en de factuur nog niet in het ERP staat
-export const inboekbaar = v => v.documentsoort !== 'bestelbon' && !v.munt && !v.dubbel && !v.mogelijk_dubbel && !v.bestelling
+export const inboekbaar = v => v.documentsoort !== 'bestelbon' && !v.munt && !v.creditnota && !v.dubbel && !v.mogelijk_dubbel && !v.bestelling
   && (v.leverancier?.id || v.leverancier?.naam) && v.regels?.length > 0 && v.regels.every(r => r.soort === 'kost' || (r.soort === 'artikel' && r.artikel_id));
-const samenvatting = (v, bestandsnaam) => ({ bestandsnaam, inboekbaar: !!inboekbaar(v), korting: v.korting?.bedrag ?? null, munt: v.munt?.munt || null, geen_btw: !!v.btw?.geen_btw, btw_bijgerekend: v.btw?.bijgerekend || null, niet_ingedeeld: (v.regels || []).filter(r => !r.categorie_id).length, nieuwe_categorieen: v.nieuwe_categorieen || [], kosten: (v.regels || []).filter(r => r.soort === 'kost').map(r => r.kost_soort), leverancier: v.leverancier?.naam || null, factuurnummer: v.factuurnummer || null, datum: v.datum || null,
+const samenvatting = (v, bestandsnaam) => ({ bestandsnaam, inboekbaar: !!inboekbaar(v), creditnota: !!v.creditnota, korting: v.korting?.bedrag ?? null, munt: v.munt?.munt || null, geen_btw: !!v.btw?.geen_btw, btw_bijgerekend: v.btw?.bijgerekend || null, niet_ingedeeld: (v.regels || []).filter(r => !r.categorie_id).length, nieuwe_categorieen: v.nieuwe_categorieen || [], kosten: (v.regels || []).filter(r => r.soort === 'kost').map(r => r.kost_soort), leverancier: v.leverancier?.naam || null, factuurnummer: v.factuurnummer || null, datum: v.datum || null,
   totaal: v.totaal_factuur ?? null, regels: v.regels?.length || 0, klopt: v.klopt, aankoop: v.vergelijking?.aankoop?.nummer || v.mogelijk_dubbel?.nummer || v.bestelling?.nummer || null,
   verschillen: v.vergelijking?.verschillen?.length ?? v.mogelijk_dubbel?.vergelijking?.verschillen?.length ?? null, zonder_pdf: !!(v.vergelijking?.zonder_pdf) });
 
@@ -124,9 +124,11 @@ async function herkoppelMetKoers(db, j) {
   const g = r0.gelezen ? await vulKoersAan(db, r0.gelezen) : null;
   return herkoppel(db, j, g);
 }
+// 24-12: bij elke start alles opnieuw koppelen (goedkoop, zonder Gemini): zo gelden
+// verbeterde regels na een update meteen ook voor wat al in de wachtrij stond
 export function herkoppelOud(db) {
   for (const j of db.prepare(`SELECT * FROM inlees_wachtrij WHERE status = 'klaar' ORDER BY id`).all()) {
-    try { if (leesResultaat(j.token).versie !== RES_VERSIE) herkoppel(db, j); } catch { /* bestand weg: blijft zoals het was */ }
+    try { herkoppel(db, j); } catch { /* bestand weg: blijft zoals het was */ }
   }
 }
 
@@ -199,6 +201,9 @@ function tweelingInWachtrij(db, id, s) {
   if (!s.leverancier) return null;
   for (const j of db.prepare(`SELECT id, bestandsnaam, samenvatting FROM inlees_wachtrij WHERE id < ? AND samenvatting IS NOT NULL ORDER BY id`).all(id)) {
     let o; try { o = JSON.parse(j.samenvatting); } catch { continue; }
+    // 24-12: zelfde factuurnummer en totaal onder een andere leveranciersnaam (bv. betaalplatform ↔ verkoper) = dubbel
+    if (s.factuurnummer && o.factuurnummer && String(s.factuurnummer).length >= 5 && String(o.factuurnummer).toLowerCase() === String(s.factuurnummer).toLowerCase()
+      && s.totaal != null && Math.abs((o.totaal ?? -1e9) - s.totaal) <= 0.02) return j;
     if (levNorm(o.leverancier) !== levNorm(s.leverancier)) continue;
     if (s.factuurnummer && o.factuurnummer ? String(o.factuurnummer).toLowerCase() === String(s.factuurnummer).toLowerCase()
       : !s.factuurnummer && !o.factuurnummer && s.datum && o.datum === s.datum && s.totaal != null && Math.abs((o.totaal ?? -1e9) - s.totaal) <= 0.02) return j;

@@ -36,7 +36,8 @@ of een BESTELBEVESTIGING van een webshop (bestelbon, e-mail "Bedankt voor uw bes
 3D Plezier / David Spiesschaert is altijd de KLANT, nooit de leverancier. De leverancier is de verkoper (bij een webshop: de webshop, bv. Joybuy).
 
 Geef terug:
-- documentsoort: "factuur" (factuur/invoice met factuurnummer), "bonnetje" (kassaticket) of "bestelbon" (bestelbevestiging zonder factuurnummer)
+- documentsoort: "factuur" (factuur/invoice met factuurnummer), "bonnetje" (kassaticket), "bestelbon" (bestelbevestiging zonder factuurnummer) of "creditnota" (creditnota, credit note, Gutschrift, terugbetaling: geld terug naar de klant)
+- aantal van een teruggebrachte regel (retour) is negatief, zoals op het document
 - leverancier: naam (de verkopende winkel of firma, zonder rechtsvorm-ruis als "B.V." mag blijven), btw_nummer (van de verkoper), website (indien vermeld)
 - factuurnummer: het factuurnummer (NIET het ordernummer). Leeg bij een bestelbon.
 - bestelnummer: het bestel-/ordernummer van de webshop (Bestelnummer, Ordernummer, Order number, Order #), anders leeg
@@ -78,7 +79,7 @@ export const SCHEMA = {
   type: 'OBJECT',
   properties: {
     leverancier: { type: 'OBJECT', properties: { naam: { type: 'STRING' }, btw_nummer: { type: 'STRING' }, website: { type: 'STRING' } } },
-    documentsoort: { type: 'STRING', enum: ['factuur', 'bonnetje', 'bestelbon'] },
+    documentsoort: { type: 'STRING', enum: ['factuur', 'bonnetje', 'bestelbon', 'creditnota'] },
     factuurnummer: { type: 'STRING' },
     bestelnummer: { type: 'STRING' },
     datum: { type: 'STRING' },

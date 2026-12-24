@@ -355,3 +355,39 @@ test('F13. dubbele regels mét ontvangen voorraad weghalen bij overnemen: regel 
     regels: [{ soort: 'kost', omschrijving: 'Lampje F13', aantal: 1, prijs_per_eenheid: 1.88 }] });
   assert.equal(r2.voorstel.vergelijking.klopt, true, JSON.stringify(r2.voorstel.vergelijking.verschillen));
 });
+
+test('F14. creditnota en retourregel → negatieve kostregels, niet in één klik; categorie van Gemini blijft bij de juiste regel na een artikelkorting', async () => {
+  const db = getDb();
+  // retour (negatief aantal) + tegoedbon: netto 0
+  let r = await lees({ documentsoort: 'factuur', leverancier: { naam: 'Bouwmarkt F14' }, factuurnummer: 'CB-1', datum: '2026-10-27', totaal_incl_btw: 0, regels: [
+    { soort: 'artikel', omschrijving: 'Opbergrek met werkbank', aantal: -1, prijs_per_eenheid: 58.31 }, { soort: 'kost', omschrijving: 'Geldterugbon', aantal: 1, prijs_per_eenheid: 58.31 }] });
+  assert.deepEqual(r.voorstel.regels.map(x => [x.soort, x.aantal, x.prijs_per_eenheid]), [['kost', 1, -58.31], ['kost', 1, 58.31]]);
+  assert.match(r.voorstel.regels[0].omschrijving, /\(retour\)/); assert.equal(r.voorstel.klopt, true);
+  // creditnota: alles negatief, totaal negatief, niet in één klik
+  r = await lees({ documentsoort: 'creditnota', leverancier: { naam: 'Bouwmarkt F14' }, factuurnummer: 'CN-1', datum: '2026-10-28', totaal_incl_btw: 12.1, regels: [
+    { soort: 'artikel', omschrijving: 'Schroeven', aantal: 1, prijs_per_eenheid: 12.1 }] });
+  assert.equal(r.voorstel.creditnota, true); assert.equal(r.voorstel.totaal_factuur, -12.1);
+  assert.deepEqual(r.voorstel.regels.map(x => [x.soort, x.prijs_per_eenheid]), [['kost', -12.1]]);
+  const { inboekbaar } = await import('../routes/inlezen.js');
+  assert.equal(inboekbaar(r.voorstel), false);
+  // bewaren kan (negatieve kostregel)
+  ok(await vraag('POST', `/inkoop/inlezen/${r.token}/bevestig`, alsBody(r.voorstel, { zonder_voorraad: true })), 201);
+  // artikelkorting tussen regels: de Gemini-categorie van de regel erna verschuift niet
+  r = await lees({ documentsoort: 'factuur', leverancier: { naam: 'Bouwmarkt F14' }, factuurnummer: 'CB-2', datum: '2026-10-29', totaal_incl_btw: 15, regels: [
+    { soort: 'kost', omschrijving: 'Item een', aantal: 1, prijs_per_eenheid: 10, categorie: 'Gereedschap & werkmateriaal' },
+    { soort: 'kost', omschrijving: 'Discount (Value)', aantal: 1, prijs_per_eenheid: -2 },
+    { soort: 'kost', omschrijving: 'Item twee', aantal: 1, prijs_per_eenheid: 7, categorie: 'Bureau & IT' }] });
+  const cat = n => db.prepare('SELECT id FROM aankoop_categorieen WHERE naam = ?').get(n).id;
+  assert.deepEqual(r.voorstel.regels.map(x => [x.omschrijving, x.prijs_per_eenheid, x.categorie_id]), [['Item een', 8, cat('Gereedschap & werkmateriaal')], ['Item twee', 7, cat('Bureau & IT')]]);
+});
+
+test('F15. zelfde factuurnummer en totaal onder twee leveranciersnamen → dubbel in de wachtrij', async () => {
+  getDb().prepare(`UPDATE inlees_wachtrij SET status = 'afgehandeld'`).run();
+  vervangLezer(async ({ bestandsnaam }) => ({ documentsoort: 'factuur', leverancier: { naam: bestandsnaam.startsWith('a') ? 'Betaalplatform X' : 'Verkoper Y Inc.' }, factuurnummer: '2816-0244', datum: '2026-11-12', totaal_incl_btw: 29.04,
+    regels: [{ soort: 'kost', omschrijving: 'MakerLab', aantal: 1, prijs_per_eenheid: 29.04 }] }));
+  const fd = new FormData();
+  for (const x of ['a.pdf', 'b.pdf']) fd.append('bestanden', new Blob([`%PDF-1.4 ${x}`], { type: 'application/pdf' }), x);
+  await fetch(`${basis}/inkoop/inlezen/wachtrij`, { method: 'POST', body: fd }); await wachtrijKlaar();
+  const lijst = ok(await vraag('GET', '/inkoop/inlezen/wachtrij')).lijst.sort((x, y) => x.id - y.id);
+  assert.deepEqual(lijst.map(j => j.uitkomst), ['nieuw', 'dubbel_wachtrij']);
+});
