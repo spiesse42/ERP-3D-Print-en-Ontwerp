@@ -220,3 +220,26 @@ test('F8. oud resultaat in de wachtrij (vóór de update): opnieuw gekoppeld zon
   assert.equal(r.gelezen, undefined, 'ruwe lezing niet naar de browser');
   assert.equal(n, 1, 'Gemini niet opnieuw gebruikt');
 });
+
+test('F9. btw: prijzen excl. btw gelezen → 21% bijgerekend (totaal klopt); geen btw op de factuur → melding; juiste prijzen blijven ongemoeid', async () => {
+  const basisG = { documentsoort: 'factuur', leverancier: { naam: 'Verpakking F9' }, factuurnummer: 'VF9', datum: '2026-11-03' };
+  // zoals de factuur van een verpakkingsleverancier: eenheidsprijzen excl. btw, btw apart onderaan
+  let r = await lees({ ...basisG, totaal_incl_btw: 100.91, regels: [
+    { soort: 'kost', omschrijving: 'Postdoos 35x22x13', aantal: 50, prijs_per_eenheid: 1.16 },
+    { soort: 'kost', omschrijving: 'Postdoos 12x7x4', aantal: 50, prijs_per_eenheid: 0.31 },
+    { soort: 'kost', omschrijving: 'Aangerekende transportkosten', aantal: 1, prijs_per_eenheid: 9.9 }] });
+  assert.deepEqual(r.voorstel.btw, { geen_btw: false, bijgerekend: [21] });
+  assert.deepEqual(r.voorstel.regels.map(x => x.prijs_per_eenheid), [1.4036, 0.3751, 11.979]);
+  assert.equal(r.voorstel.klopt, true);
+  // al incl. btw: niets veranderen
+  r = await lees({ ...basisG, factuurnummer: 'VF9b', totaal_incl_btw: 12.1, regels: [{ soort: 'kost', omschrijving: 'Tape', aantal: 1, prijs_per_eenheid: 12.1 }] });
+  assert.deepEqual(r.voorstel.btw, { geen_btw: false, bijgerekend: null });
+  assert.equal(r.voorstel.regels[0].prijs_per_eenheid, 12.1);
+  // geen btw (0%, intracommunautair): melding, niets bijrekenen
+  r = await lees({ ...basisG, factuurnummer: 'VF9c', totaal_incl_btw: 15.86, btw_vermeld: false, btw_bedrag: 0, regels: [{ soort: 'kost', omschrijving: 'Rol tape', aantal: 1, prijs_per_eenheid: 15.86, btw_pct: 0 }] });
+  assert.deepEqual(r.voorstel.btw, { geen_btw: true, bijgerekend: null });
+  assert.equal(r.voorstel.regels[0].prijs_per_eenheid, 15.86);
+  // klopt niet, ook niet met btw (bv. een regel ontbreekt): niets omrekenen
+  r = await lees({ ...basisG, factuurnummer: 'VF9d', totaal_incl_btw: 50, regels: [{ soort: 'kost', omschrijving: 'Doos', aantal: 1, prijs_per_eenheid: 10 }] });
+  assert.deepEqual(r.voorstel.btw, { geen_btw: false, bijgerekend: null }); assert.equal(r.voorstel.klopt, false);
+});

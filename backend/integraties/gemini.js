@@ -42,6 +42,8 @@ Geef terug:
 - bestelnummer: het bestel-/ordernummer van de webshop (Bestelnummer, Ordernummer, Order number, Order #), anders leeg
 - datum: factuurdatum (bij een bestelbon: de besteldatum) als JJJJ-MM-DD. Europese datums zijn DAG/MAAND/JAAR (21/09/2026 = 2026-09-21; "21 sep 2026" = 2026-09-21).
 - totaal_incl_btw: het totaal dat betaald werd/moet worden, incl. btw
+- totaal_excl_btw en btw_bedrag: zoals op het document (btw_bedrag 0 als er geen btw aangerekend wordt)
+- btw_vermeld: true als er btw op het document staat (een btw-bedrag of -percentage > 0); false bij 0%, "btw verlegd", vrijgesteld of geen btw
 - regels: ELKE regel van het document, over alle pagina's heen, in volgorde.
 
 Per regel:
@@ -58,6 +60,7 @@ Per regel:
   Een kost die door korting € 0 wordt, geef je met prijs 0.
   Een bestelbon zonder prijzen: laat prijs_per_eenheid en regeltotaal leeg (niet 0).
 - regeltotaal: het bedrag van die regel incl. btw, na korting
+- btw_pct: het btw-tarief van die regel zoals op het document (21, 6, 0, …)
 Enkel bij soort "filament" (vul merk, materiaal en kleur voor ELKE filamentregel in, ook als de regels op elkaar lijken; de kleur staat vaak achteraan, na " - "):
 - merk: kies EXACT uit deze lijst als het past: ${merken.join(', ') || '(leeg)'}. Anders de merknaam zoals op de factuur. Een huismerkwinkel (bv. Bambu Lab store) = dat merk. "JOYBUY x ANYCUBIC" = AnyCubic.
 - materiaal: kies EXACT uit deze lijst als het past: ${materialen.join(', ') || '(leeg)'}. "PLA Basic"/"PLA-Basic" = PLA. Anders de naam zoals op de factuur.
@@ -79,6 +82,9 @@ export const SCHEMA = {
     bestelnummer: { type: 'STRING' },
     datum: { type: 'STRING' },
     totaal_incl_btw: { type: 'NUMBER' },
+    totaal_excl_btw: { type: 'NUMBER' },
+    btw_bedrag: { type: 'NUMBER' },
+    btw_vermeld: { type: 'BOOLEAN' },
     regels: {
       type: 'ARRAY',
       items: {
@@ -92,6 +98,7 @@ export const SCHEMA = {
           aantal: { type: 'NUMBER' },
           prijs_per_eenheid: { type: 'NUMBER' },
           regeltotaal: { type: 'NUMBER' },
+          btw_pct: { type: 'NUMBER' },
           merk: { type: 'STRING' },
           materiaal: { type: 'STRING' },
           kleur: { type: 'STRING' },
