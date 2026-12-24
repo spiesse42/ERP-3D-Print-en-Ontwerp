@@ -456,7 +456,8 @@ r.post('/telling', metFouten((req, res) => {
 
 // ── Voorraadlijst 31/12 voor de boekhouder (23-12) ──────────────────────
 const lijstInvoer = q => ({ datum: q.datum, open_pct: q.open_pct ?? 50,
-  uitgesloten: Array.isArray(q.uitgesloten) ? q.uitgesloten : String(q.uitgesloten || '').split(',').filter(Boolean),
+  // 24-12: niet meegegeven = standaard (inventaris niet mee); leeg = alles mee
+  uitgesloten: q.uitgesloten === undefined || q.uitgesloten === null ? null : Array.isArray(q.uitgesloten) ? q.uitgesloten : String(q.uitgesloten).split(',').filter(Boolean),
   open: typeof q.open === 'object' && q.open ? q.open : {} });
 r.get('/voorraadlijst', metFouten((req, res) => res.json(berekenVoorraadlijst(getDb(), lijstInvoer(req.query)))));
 r.get('/voorraadlijsten', metFouten((req, res) => res.json(lijstVastgelegd(getDb()))));

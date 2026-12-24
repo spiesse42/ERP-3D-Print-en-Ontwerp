@@ -16,32 +16,18 @@
 //      (bv. "300 sleutelringen" als kost): hoort het als artikel in voorraad?
 import { berekenVoorraadlijst } from './voorraadlijst.js';
 import { verdachtePrijzen } from './filamentcatalogus.js';
-import { categoriePaden } from './artikelen.js';
 
 const r2 = v => Math.round((v || 0) * 100) / 100;
 
 export function startoverzicht(db, { datum = null, open_pct = 50 } = {}) {
   const d = /^\d{4}-\d{2}-\d{2}$/.test(datum || '') ? datum : new Date().toISOString().slice(0, 10);
   const l = berekenVoorraadlijst(db, { datum: d, open_pct });
-  const paden = categoriePaden(db);
-  const aankoopPost = db.prepare(`SELECT c.id, c.naam, COUNT(*) n FROM aankoop_regels r JOIN aankoop_categorieen c ON c.id = r.categorie_id
-    WHERE r.artikel_id = ? GROUP BY c.id ORDER BY n DESC LIMIT 1`);
-  const artikel = db.prepare('SELECT categorie_id FROM artikelen WHERE id = ?');
   const uitFactuur = db.prepare(`SELECT COUNT(*) n FROM voorraad_partijen WHERE artikel_id = ? AND aantal_resterend > 0 AND aankoop_regel_id IS NULL`);
-
-  const regels = l.regels.map(r => {
-    let post = 'Filament', zonderPost = false;
-    if (r.type !== 'filament') {
-      const ap = aankoopPost.get(r.artikel_id);
-      const cat = artikel.get(r.artikel_id)?.categorie_id;
-      post = ap?.naam || (cat ? paden.get(cat) : null) || 'Zonder post';
-      zonderPost = !ap && !cat;
-    }
-    return { ...r, post, zonder_post: zonderPost, niet_uit_factuur: uitFactuur.get(r.artikel_id).n > 0 };
-  });
+  // post en inventaris komen uit de voorraadlijst (zelfde regels als voor de boekhouder)
+  const regels = l.regels.map(r => ({ ...r, post: r.categorie === 'geen' ? 'Zonder post' : r.categorie_naam, zonder_post: r.categorie === 'geen', niet_uit_factuur: uitFactuur.get(r.artikel_id).n > 0 }));
   const posten = new Map();
   for (const r of regels) {
-    const p = posten.get(r.post) || { naam: r.post, artikelen: 0, waarde: 0, zonder_prijs: 0 };
+    const p = posten.get(r.post) || { naam: r.post, artikelen: 0, waarde: 0, zonder_prijs: 0, inventaris: !!r.inventaris, op_lijst: r.meegeteld };
     p.artikelen += 1; p.waarde = r2(p.waarde + r.waarde); if (r.prijs == null || r.zonder_prijs) p.zonder_prijs += 1;
     posten.set(r.post, p);
   }
@@ -70,6 +56,8 @@ export function startoverzicht(db, { datum = null, open_pct = 50 } = {}) {
   const open = controles.geen_prijs.length + controles.verdachte_prijs.length + controles.zonder_post.length;
   return {
     datum: d, open_pct: l.open_pct, totaal: r2(regels.reduce((t, r) => t + r.waarde, 0)),
+    // 24-12: voorraad voor de boekhouder (op de voorraadlijst) ↔ inventaris (gereedschap, bureau, …: enkel voor jezelf)
+    totaal_lijst: l.totaal, totaal_inventaris: r2(regels.filter(r => !r.meegeteld).reduce((t, r) => t + r.waarde, 0)),
     posten: [...posten.values()].sort((a, b) => (a.naam === 'Filament' ? -1 : b.naam === 'Filament' ? 1 : a.naam === 'Zonder post' ? 1 : b.naam === 'Zonder post' ? -1 : b.waarde - a.waarde)),
     regels, controles, nog_te_doen: open, klaar: open === 0,
   };
