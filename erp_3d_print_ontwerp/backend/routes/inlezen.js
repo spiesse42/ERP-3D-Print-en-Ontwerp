@@ -164,10 +164,18 @@ function planVolgende(db) {
 }
 // enkel fouten bij Google of in de verbinding; niet een te lang document e.d.
 const tijdelijkeFout = e => !!e?.tijdelijk && (!!e.status || !!e.timeout || /verbinding/i.test(e.message || ''));
-// 24-12: Google (gratis) laat ± 10 vragen per minuut toe → minstens 7 s tussen twee
-// lezingen met Gemini. Tijdens een pauze (limiet bereikt, overbelast) gaat de
+// 24-12: Google (gratis) laat voor Gemini Flash maar 5 vragen per minuut toe → 13 s tussen
+// twee lezingen met Gemini (een controlelezing telt ook mee). Tijdens een pauze (limiet bereikt, overbelast) gaat de
 // wachtrij door met wat zonder Gemini kan (PDF-previews van Accountable, UBL).
-export const GEMINI_TUSSENTIJD_MS = 7000;
+export const GEMINI_TUSSENTIJD_MS = 13000;
+const sqlTijd = ms => new Date(ms).toISOString().replace('T', ' ').slice(0, 19);
+// volgende middernacht in Californië (Pacific) + 5 min, als UTC-tijd voor de databank
+export function volgendeDagReset(nu = Date.now()) {
+  const deel = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    .formatToParts(new Date(nu)).reduce((o, p) => ({ ...o, [p.type]: p.value }), {});
+  const verstreken = ((Number(deel.hour) % 24) * 3600 + Number(deel.minute) * 60 + Number(deel.second)) * 1000;
+  return sqlTijd(nu - verstreken + 24 * 3600 * 1000 + 5 * 60 * 1000);
+}
 async function verwerkWachtrij(db) {
   const overgeslagen = new Set();   // tijdens een pauze: wacht op Gemini
   for (;;) {
@@ -196,9 +204,14 @@ async function verwerkWachtrij(db) {
       if (e.geminiNodig) { db.prepare(`UPDATE inlees_wachtrij SET status = 'wacht' WHERE id = ?`).run(job.id); overgeslagen.add(job.id); continue; }
       metGemini = true;
       const tekst = String(e.message || e).slice(0, 500);
-      if (tijdelijkeFout(e) && job.pogingen < HERHAAL_MINUTEN.length) {
-        db.prepare(`UPDATE inlees_wachtrij SET status = 'wacht', fout = ?, pogingen = pogingen + 1, volgende_poging = datetime('now', ?) WHERE id = ?`)
-          .run(tekst, `+${HERHAAL_MINUTEN[job.pogingen]} minutes`, job.id);
+      // 24-12: dagelijkse limiet → wachten tot Google ze terugzet (middernacht in Californië ≈ 9 u bij ons),
+      // zonder de facturen intussen op "niet gelukt" te zetten; minuutlimiet → de wachttijd van Google
+      if (tijdelijkeFout(e) && (e.limiet === 'dag' || job.pogingen < HERHAAL_MINUTEN.length)) {
+        const wanneer = e.limiet === 'dag' ? volgendeDagReset()
+          : e.limiet === 'minuut' ? sqlTijd(Date.now() + Math.max(60, Math.min(e.wachtSeconden || 60, 600)) * 1000)
+          : sqlTijd(Date.now() + HERHAAL_MINUTEN[Math.min(job.pogingen, HERHAAL_MINUTEN.length - 1)] * 60000);
+        db.prepare(`UPDATE inlees_wachtrij SET status = 'wacht', fout = ?, pogingen = pogingen + ?, volgende_poging = ? WHERE id = ?`)
+          .run(tekst, e.limiet === 'dag' ? 0 : 1, wanneer, job.id);
         continue;   // pauze voor Gemini; wat zonder Gemini kan, gaat door
       }
       db.prepare(`UPDATE inlees_wachtrij SET status = 'fout', fout = ?, volgende_poging = NULL, gelezen_op = datetime('now') WHERE id = ?`).run(tekst, job.id);
