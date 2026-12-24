@@ -103,7 +103,7 @@ function Vergelijking({ titel, v, f, setF, doel = null }) {
       {keuze === 'overnemen' && v.ontbrekend?.length > 0 && (
         <label className="vinkje" style={{ marginTop: 4 }}>
           <input type="checkbox" checked={!!f.verwijder_ontbrekend} onChange={e => setF(x => ({ ...x, verwijder_ontbrekend: e.target.checked }))} />
-          {' '}Regels die enkel in het ERP staan verwijderen ({v.ontbrekend.length}: {v.ontbrekend.map(o => o.weergave).join(', ')}){v.ontbrekend.some(o => o.ontvangen > 0) ? ' — wat al in voorraad ontvangen is, blijft staan' : ''}
+          {' '}Regels die enkel in het ERP staan verwijderen ({v.ontbrekend.length}: {v.ontbrekend.map(o => o.weergave).join(', ')}){v.ontbrekend.some(o => o.ontvangen > 0) ? ' — je voorraad verandert niet (blijft zoals geteld)' : ''}
         </label>
       )}
     </div>
@@ -204,7 +204,7 @@ export default function FactuurInlezen() {
         munt: v.munt || null, eur: '', // 24-12: { munt, koers, koersdatum, origineel_totaal } bij een factuur in vreemde munt
         // 24-12: enkel standaard overnemen als er regels herkend zijn; alles herkend → wat enkel in het ERP staat, standaard weg (dubbels)
         overnemen: v.vergelijking ? !v.vergelijking.klopt && v.vergelijking.herkend !== 0 : false,
-        verwijder_ontbrekend: !!v.vergelijking && v.vergelijking.herkend > 0 && v.vergelijking.herkend === v.vergelijking.factuurregels && !v.vergelijking.ontbrekend?.some(o => o.ontvangen > 0),
+        verwijder_ontbrekend: !!v.vergelijking && v.vergelijking.herkend > 0 && v.vergelijking.herkend === v.vergelijking.factuurregels,
         regels: v.regels.map((r0, i) => ({ ...r0, sleutel: i, aantal: naarInvoer(r0.aantal), prijs_per_eenheid: naarInvoer(r0.prijs_per_eenheid), artikel_id: r0.artikel_id ?? '', aankoop_regel_id: r0.aankoop_regel_id ?? '',
           categorie_id: r0.categorie_id ?? null, categorie_voorstel: r0.categorie_id ?? null, cat_nieuw: null })),
       });
@@ -267,7 +267,7 @@ export default function FactuurInlezen() {
       };
       const ak = await api.post(`/inkoop/inlezen/${lees.token}/bevestig`, body);
       zetVuil(false);
-      const tekst = (overneemDoel ? `Verschillen overgenomen in ${ak.nummer}: ${ak.bijgewerkt} regel${ak.bijgewerkt === 1 ? '' : 's'} bijgewerkt${ak.toegevoegd ? `, ${ak.toegevoegd} toegevoegd` : ''}${ak.verwijderd ? `, ${ak.verwijderd} verwijderd` : ''}.`
+      const tekst = (overneemDoel ? `Verschillen overgenomen in ${ak.nummer}: ${ak.bijgewerkt} regel${ak.bijgewerkt === 1 ? '' : 's'} bijgewerkt${ak.toegevoegd ? `, ${ak.toegevoegd} toegevoegd` : ''}${ak.verwijderd ? `, ${ak.verwijderd} verwijderd${ak.behouden?.length ? ' (voorraad ongewijzigd)' : ''}` : ''}.`
         : ak.gekoppeld
         ? `Factuur gekoppeld aan ${ak.nummer}: ${ak.bijgewerkt} regel${ak.bijgewerkt === 1 ? '' : 's'} bijgewerkt${ak.toegevoegd ? `, ${ak.toegevoegd} toegevoegd` : ''}.`
         : bestelbon ? `Bestelling ${ak.nummer} aangemaakt (besteld). Ontvang de rollen als ze binnen zijn; de factuur koppel je later aan deze aankoop.`

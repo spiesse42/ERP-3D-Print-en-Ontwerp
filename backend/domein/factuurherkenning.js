@@ -644,15 +644,17 @@ function koppelFactuur(db, aankoopId, { levId, factuurnummer, bestelnummer, rege
   let verwijderd = 0;
   const behouden = [];
   if (invoer.overnemen && invoer.verwijder_ontbrekend) {
+    // 24-12: ook regels waarvan voorraad ontvangen werd: de voorraad blijft zoals ze nu is (de
+    // telling is de waarheid); de partij wordt enkel losgemaakt van de regel die weggaat
     for (const o of a.regels.filter(x => !gebruikt.has(x.id))) {
-      if (o.ontvangen > 0) { behouden.push(o.weergave); continue; }
+      if (o.ontvangen > 0) { db.prepare('UPDATE voorraad_partijen SET aankoop_regel_id = NULL WHERE aankoop_regel_id = ?').run(o.id); behouden.push(o.weergave); }
       db.prepare('DELETE FROM aankoop_regels WHERE id = ?').run(o.id); gebruikt.add(o.id); verwijderd += 1;
     }
   }
   for (const r of regels) if (r.categorie_zelf) onthoudCategorie(db, r.omschrijving, r.categorie_id);
   deelAankoopIn(db, aankoopId);
   const nietOpFactuur = a.regels.filter(r => !gebruikt.has(r.id)).map(r => r.weergave);
-  if (verwijderd) logGebeurtenis(db, 'aankoop', aankoopId, 'gewijzigd', `${verwijderd} regel${verwijderd === 1 ? '' : 's'} verwijderd die niet op de factuur stonden${behouden.length ? `; behouden (al in voorraad ontvangen): ${behouden.join(', ')}` : ''}`);
+  if (verwijderd) logGebeurtenis(db, 'aankoop', aankoopId, 'gewijzigd', `${verwijderd} regel${verwijderd === 1 ? '' : 's'} verwijderd die niet op de factuur stonden${behouden.length ? `; voorraad ongewijzigd (zoals geteld) bij: ${behouden.join(', ')}` : ''}`);
   logGebeurtenis(db, 'aankoop', aankoopId, 'gewijzigd', `Factuur ${factuurnummer || ''} gekoppeld: ${bijgewerkt} regel${bijgewerkt === 1 ? '' : 's'} bijgewerkt (prijs${a.regels.some(r => r.ontvangen > 0) ? ', ook in voorraad' : ''})`
     + `${toegevoegd ? `, ${toegevoegd} toegevoegd` : ''}${nietOpFactuur.length ? `; niet op de factuur: ${nietOpFactuur.join(', ')}` : ''}`);
   if (invoer.zonder_voorraad) {
