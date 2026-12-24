@@ -97,7 +97,7 @@ export function vulAanUitOmschrijving(db, regels) {
   const cat = {
     merken: langsteEerst(db.prepare('SELECT naam FROM filament_merken').all()),
     materialen: langsteEerst(db.prepare('SELECT naam FROM filament_materialen').all()),
-    kleuren: langsteEerst(db.prepare('SELECT naam FROM filament_kleuren').all()),
+    kleuren: langsteEerst(db.prepare('SELECT naam, officieel FROM filament_kleuren').all()),
   };
   const gezien = [];   // kleuren die Gemini op dit document al gaf (bv. "Textuurgrijs")
   const uit = regels.map(r0 => {
@@ -120,8 +120,9 @@ export function vulAanUitOmschrijving(db, regels) {
     }
     if (!tekst(r.kleur)) {
       const deel = kleurDeel(oms);
-      const k = deel && (cat.kleuren.find(x => compact(x.naam) === compact(deel)) || gezien.find(x => compact(x.naam) === compact(deel)));
-      const losWoord = !deel ? cat.kleuren.find(x => alsWoord(x.naam)) : null;
+      // 24-12: ook de officiële naam van de factuur ("Sage" → "Sali groen (Sage)")
+      const k = deel && (cat.kleuren.find(x => compact(x.naam) === compact(deel) || (x.officieel && compact(x.officieel) === compact(deel))) || gezien.find(x => compact(x.naam) === compact(deel)));
+      const losWoord = !deel ? (cat.kleuren.find(x => alsWoord(x.naam)) || cat.kleuren.find(x => x.officieel && x.officieel.length >= 3 && alsWoord(x.officieel))) : null;
       const naam = k?.naam || losWoord?.naam || (deel && deel.length <= 30 ? deel.charAt(0).toUpperCase() + deel.slice(1) : null);
       if (naam) { r.kleur = naam; aangevuld.push('kleur'); }
     }
@@ -170,9 +171,35 @@ export function verrekenBtw(regels, gRegels, g, totaal) {
   return uit;
 }
 
+// 24-12: één factuurregel soms in twee gelezen: de productregel zonder prijs
+// (met artikelnummer, "1,75 mm / 1000 g") en dezelfde naam met de prijs.
+// Samenvoegen tot één regel (prijs van de ene, code en volledige naam van de andere).
+const kernNaam = s => naamNorm(s).replace(/\b\d+(?:[ .,]\d+)?\s*(?:mm|g|kg|gram)\b/g, ' ').replace(/\s+/g, ' ').trim();
+const heeftPrijs = r => (r.prijs_per_eenheid !== null && r.prijs_per_eenheid !== undefined && r.prijs_per_eenheid !== '') || (r.regeltotaal !== null && r.regeltotaal !== undefined && r.regeltotaal !== '');
+export function voegGesplitsteRegelsSamen(lijst) {
+  const regels = lijst.map(r => ({ ...r }));
+  for (let i = 0; i < regels.length; i++) {
+    const r = regels[i];
+    if (heeftPrijs(r)) continue;
+    const kr = kernNaam(r.omschrijving);
+    if (kr.length < 6) continue;
+    const j = [i + 1, i - 1].find(k => { const o = regels[k]; if (!o || !heeftPrijs(o)) return false; const ko = kernNaam(o.omschrijving); return ko.length >= 6 && (ko === kr || ko.startsWith(kr) || kr.startsWith(ko)); });
+    if (j === undefined) continue;
+    const o = regels[j];
+    regels[j] = { ...o, productcode: o.productcode || r.productcode, _artikel_id: o._artikel_id || r._artikel_id,
+      omschrijving: String(r.omschrijving || '').length > String(o.omschrijving || '').length ? r.omschrijving : o.omschrijving,
+      merk: o.merk || r.merk, materiaal: o.materiaal || r.materiaal, kleur: o.kleur || r.kleur, kleur_hex: o.kleur_hex || r.kleur_hex,
+      soort: r._artikel_id && !o._artikel_id ? r.soort : o.soort };
+    regels.splice(i, 1); i -= 1;
+  }
+  return regels;
+}
+
 export function koppel(db, g) {
   const lev = zoekLeverancier(db, g?.leverancier);
-  const regels = vulAanUitOmschrijving(db, Array.isArray(g?.regels) ? g.regels : []).map((r, i) => {
+  const gRegels = voegGesplitsteRegelsSamen(Array.isArray(g?.regels) ? g.regels : []);
+  g = { ...g, regels: gRegels };
+  const regels = vulAanUitOmschrijving(db, gRegels).map((r, i) => {
     const aantal = Number(r.aantal) > 0 ? rond(Number(r.aantal)) : 1;
     const prijs = Number.isFinite(Number(r.prijs_per_eenheid)) && r.prijs_per_eenheid !== null ? rond(Number(r.prijs_per_eenheid))
       : Number.isFinite(Number(r.regeltotaal)) && r.regeltotaal !== null ? rond(Number(r.regeltotaal) / aantal) : null;

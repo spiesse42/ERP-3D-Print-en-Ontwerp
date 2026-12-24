@@ -243,3 +243,25 @@ test('F9. btw: prijzen excl. btw gelezen → 21% bijgerekend (totaal klopt); gee
   r = await lees({ ...basisG, factuurnummer: 'VF9d', totaal_incl_btw: 50, regels: [{ soort: 'kost', omschrijving: 'Doos', aantal: 1, prijs_per_eenheid: 10 }] });
   assert.deepEqual(r.voorstel.btw, { geen_btw: false, bijgerekend: null }); assert.equal(r.voorstel.klopt, false);
 });
+
+test('F10. één factuurregel in twee gelezen (code zonder prijs + prijs zonder code) → één regel; kleur via de officiële naam; klopt met de aankoop', async () => {
+  const db = getDb();
+  const merk = db.prepare("SELECT id FROM filament_merken WHERE naam = 'Azurefilm'").get().id;
+  const mat = db.prepare("SELECT id FROM filament_materialen WHERE naam = 'PLA Matte HS'").get().id;
+  const kleur = { id: Number(db.prepare("INSERT INTO filament_kleuren (naam, hex, basis, officieel) VALUES ('Sali groen (Sage)', '#9caf88', 'Sali groen', 'Sage')").run().lastInsertRowid) };
+  const pg = ok(await vraag('POST', '/filament/types', { merk_id: merk, materiaal_id: mat, verkoopprijs_per_kg: 30 }), 201).id;
+  const fil = ok(await vraag('POST', '/voorraad/artikelen', { type: 'filament', filament_type_id: pg, kleur_id: kleur.id }), 201).id;
+  const lev = ok(await vraag('POST', '/leveranciers', { naam: '3D Winkel F10' }), 201).id;
+  const ak = ok(await vraag('POST', '/inkoop/aankopen', { leverancier_id: lev, extern_factuurnummer: 'R-F10', datum: '2026-08-19', regels: [
+    { soort: 'artikel', artikel_id: fil, aantal: 1, prijs_per_eenheid: 21.49 }, { soort: 'kost', omschrijving: 'Verpakking en verzending', aantal: 1, prijs_per_eenheid: 6.9 }] }), 201);
+  ok(await vraag('POST', `/inkoop/aankopen/${ak.id}/bestellen`, {}));
+  db.prepare('UPDATE aankopen SET zonder_voorraad = 1 WHERE id = ?').run(ak.id);
+  const r = await lees({ documentsoort: 'factuur', leverancier: { naam: '3D Winkel F10' }, factuurnummer: 'R-F10', datum: '2026-08-19', totaal_incl_btw: 28.39, regels: [
+    { soort: 'filament', productcode: 'AZU-FM171-6021', omschrijving: 'AzureFilm PLA Matte HS Sage 1,75 mm / 1000 g', aantal: 1 },
+    { soort: 'filament', omschrijving: 'AzureFilm PLA Matte HS Sage', aantal: 1, prijs_per_eenheid: 21.49, merk: 'AzureFilm', materiaal: 'PLA Matte HS' },
+    { soort: 'kost', omschrijving: 'Verpakking en verzending', aantal: 1, prijs_per_eenheid: 6.9 }] });
+  const v = r.voorstel;
+  assert.equal(v.regels.length, 2, JSON.stringify(v.regels.map(x => x.omschrijving)));
+  assert.deepEqual([v.regels[0].artikel_id, v.regels[0].prijs_per_eenheid, v.regels[0].productcode], [fil, 21.49, 'AZU-FM171-6021']);
+  assert.equal(v.vergelijking.klopt, true, JSON.stringify(v.vergelijking.verschillen));
+});
