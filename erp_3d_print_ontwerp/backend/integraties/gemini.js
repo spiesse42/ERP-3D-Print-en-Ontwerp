@@ -220,7 +220,9 @@ async function metHerhaling(args, model, { fetchFn, wachttijden, wacht, sleutel 
       return await eenPoging({ ...args, sleutel, fetchFn, model });
     } catch (e) {
       // time-out: meteen naar het volgende (reserve)model, niet nog eens wachten
-      if (!(e instanceof GeminiFout) || !e.tijdelijk || e.timeout || poging >= wachttijden.length) { e.pogingen = poging + 1; throw e; }
+      // 24-12: 429 (limiet bereikt) in de wachtrij: niet meteen opnieuw — dat verbruikt enkel nog meer van
+      // de limiet; de wachtrij probeert later zelf opnieuw (args.wachtrij)
+      if (!(e instanceof GeminiFout) || !e.tijdelijk || e.timeout || (args.wachtrij && e.status === 429) || poging >= wachttijden.length) { e.pogingen = poging + 1; throw e; }
       await wacht(wachttijden[poging]);
     }
   }

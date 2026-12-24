@@ -47,7 +47,7 @@ function ruimOp() {
 }
 
 // 23-12: één bestand lezen (PDF/foto via Gemini, UBL zonder) → zelfde antwoord als POST /
-async function leesBestand(db, token, { buffer, mimetype, bestandsnaam, ext }) {
+async function leesBestand(db, token, { buffer, mimetype, bestandsnaam, ext }, { enkelLokaal = false } = {}) {
   if (ext === '.xml' || /xml/i.test(mimetype)) {
     if (!isUbl(buffer)) throw new DomeinFout('Dit XML-bestand is geen UBL-factuur.');
     const u = leesUbl(buffer, catalogusVoorInstructie(db));
@@ -66,7 +66,8 @@ async function leesBestand(db, token, { buffer, mimetype, bestandsnaam, ext }) {
     const a = leesAccountablePreview(await pdfTekst(buffer));
     if (a) return { token, bestandsnaam, mimetype, model: null, bron: 'tekst', hoofdmodel: GEMINI_MODEL(), voorstel: koppel(db, a), gelezen: a };
   }
-  const g = await vulKoersAan(db, await leesFactuurMetGemini({ buffer, mimetype, bestandsnaam, instructie: maakInstructie(catalogusVoorInstructie(db)) }));
+  if (enkelLokaal) throw Object.assign(new Error('Gemini nodig'), { geminiNodig: true });   // 24-12: tijdens een Gemini-pauze
+  const g = await vulKoersAan(db, await leesFactuurMetGemini({ buffer, mimetype, bestandsnaam, instructie: maakInstructie(catalogusVoorInstructie(db)), wachtrij: true }));
   return { token, bestandsnaam, mimetype, model: g?._model ?? null, hoofdmodel: GEMINI_MODEL(), controle: g?._controle ?? null, voorstel: koppel(db, g), gelezen: g };
 }
 // uitkomst voor het overzicht van de wachtrij
@@ -163,19 +164,26 @@ function planVolgende(db) {
 }
 // enkel fouten bij Google of in de verbinding; niet een te lang document e.d.
 const tijdelijkeFout = e => !!e?.tijdelijk && (!!e.status || !!e.timeout || /verbinding/i.test(e.message || ''));
+// 24-12: Google (gratis) laat ± 10 vragen per minuut toe → minstens 7 s tussen twee
+// lezingen met Gemini. Tijdens een pauze (limiet bereikt, overbelast) gaat de
+// wachtrij door met wat zonder Gemini kan (PDF-previews van Accountable, UBL).
+export const GEMINI_TUSSENTIJD_MS = 7000;
 async function verwerkWachtrij(db) {
+  const overgeslagen = new Set();   // tijdens een pauze: wacht op Gemini
   for (;;) {
-    // uitgestelde facturen pas als hun tijd gekomen is; tijdens een pauze niets
-    const pauze = db.prepare(`SELECT 1 FROM inlees_wachtrij WHERE status = 'wacht' AND volgende_poging > datetime('now') LIMIT 1`).get();
-    if (pauze) break;
-    const job = db.prepare(`SELECT * FROM inlees_wachtrij WHERE status = 'wacht' ORDER BY (volgende_poging IS NULL), id LIMIT 1`).get();
+    const pauze = !!db.prepare(`SELECT 1 FROM inlees_wachtrij WHERE status = 'wacht' AND volgende_poging > datetime('now') LIMIT 1`).get();
+    const job = pauze
+      ? db.prepare(`SELECT * FROM inlees_wachtrij WHERE status = 'wacht' AND volgende_poging IS NULL ORDER BY id`).all().find(j => !overgeslagen.has(j.id))
+      : db.prepare(`SELECT * FROM inlees_wachtrij WHERE status = 'wacht' ORDER BY (volgende_poging IS NULL), id LIMIT 1`).get();
     if (!job) break;
     db.prepare(`UPDATE inlees_wachtrij SET status = 'bezig' WHERE id = ?`).run(job.id);
+    let metGemini = false;
     try {
       const m = leesMeta(job.token);
       if (!m) throw new Error('Het bestand is niet meer gevonden.');
       const buffer = fs.readFileSync(path.join(tmpMap(), `${job.token}${m.ext}`));
-      const res = await leesBestand(db, job.token, { buffer, mimetype: m.mimetype, bestandsnaam: m.bestandsnaam, ext: m.ext });
+      const res = await leesBestand(db, job.token, { buffer, mimetype: m.mimetype, bestandsnaam: m.bestandsnaam, ext: m.ext }, { enkelLokaal: pauze });
+      metGemini = !res.bron;   // 'ubl' en 'tekst' = zonder Gemini
       fs.writeFileSync(path.join(tmpMap(), `${job.token}.res.json`), JSON.stringify({ ...res, versie: RES_VERSIE }));
       const sam = samenvatting(res.voorstel, job.bestandsnaam);
       let uitkomst = uitkomstVan(res.voorstel);
@@ -185,15 +193,17 @@ async function verwerkWachtrij(db) {
       db.prepare(`UPDATE inlees_wachtrij SET status = 'klaar', uitkomst = ?, samenvatting = ?, fout = NULL, volgende_poging = NULL, gelezen_op = datetime('now') WHERE id = ?`)
         .run(uitkomst, JSON.stringify(sam), job.id);
     } catch (e) {
+      if (e.geminiNodig) { db.prepare(`UPDATE inlees_wachtrij SET status = 'wacht' WHERE id = ?`).run(job.id); overgeslagen.add(job.id); continue; }
+      metGemini = true;
       const tekst = String(e.message || e).slice(0, 500);
       if (tijdelijkeFout(e) && job.pogingen < HERHAAL_MINUTEN.length) {
         db.prepare(`UPDATE inlees_wachtrij SET status = 'wacht', fout = ?, pogingen = pogingen + 1, volgende_poging = datetime('now', ?) WHERE id = ?`)
           .run(tekst, `+${HERHAAL_MINUTEN[job.pogingen]} minutes`, job.id);
-        break;   // pauze voor de hele wachtrij
+        continue;   // pauze voor Gemini; wat zonder Gemini kan, gaat door
       }
       db.prepare(`UPDATE inlees_wachtrij SET status = 'fout', fout = ?, volgende_poging = NULL, gelezen_op = datetime('now') WHERE id = ?`).run(tekst, job.id);
     }
-    if (process.env.NODE_ENV !== 'test') await new Promise(r => setTimeout(r, 1500));   // Gemini niet overstelpen
+    if (metGemini && process.env.NODE_ENV !== 'test') await new Promise(r => setTimeout(r, GEMINI_TUSSENTIJD_MS));   // Gemini niet overstelpen
   }
 }
 const levNorm = t => String(t || '').toLowerCase().replace(/\b(b\.?v\.?|n\.?v\.?|bvba|gmbh|ltd|limited|inc|pbc|sas|s\.?a\.?)\b/g, '').replace(/[^a-z0-9]/g, '');
