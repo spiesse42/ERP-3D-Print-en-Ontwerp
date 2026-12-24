@@ -200,6 +200,7 @@ export default function FactuurInlezen() {
         zonder_voorraad: uitWachtrij && v.documentsoort !== 'bestelbon', wachtrij_id: r.wachtrij_id || null,
         vergelijking: v.vergelijking || null, mogelijk_dubbel: v.mogelijk_dubbel || null,
         btw: v.btw || null,   // 24-12: { bijgerekend: [21] | null, geen_btw }
+        korting: v.korting || null,   // 24-12: { bedrag, pct, omschrijving, verdeeld_over }
         munt: v.munt || null, eur: '', // 24-12: { munt, koers, koersdatum, origineel_totaal } bij een factuur in vreemde munt
         // 24-12: enkel standaard overnemen als er regels herkend zijn; alles herkend → wat enkel in het ERP staat, standaard weg (dubbels)
         overnemen: v.vergelijking ? !v.vergelijking.klopt && v.vergelijking.herkend !== 0 : false,
@@ -414,6 +415,9 @@ export default function FactuurInlezen() {
             )}
             {f.btw?.geen_btw && (
               <div className="catvoorstel" style={{ background: 'var(--warn-bg)' }}><span><b>Geen btw op deze factuur</b> (0%, btw verlegd, vrijgesteld of buitenland). De prijzen zijn zonder btw overgenomen. Klopt dat niet, kijk dan de prijzen na.</span></div>
+            )}
+            {f.korting && (
+              <div className="catvoorstel"><span><b>Korting verrekend:</b> {f.korting.omschrijving} ({euro(f.korting.bedrag)}, {String(f.korting.pct).replace('.', ',')}%) is verdeeld over {f.korting.verdeeld_over} regel{f.korting.verdeeld_over === 1 ? '' : 's'} (niet over verzending). De prijzen hieronder zijn wat je echt betaalde, dus ook de kostprijs per stuk.</span></div>
             )}
             <MuntBalk f={f} setF={setF} melding={melding} />
             {!f.btw?.bijgerekend && !f.btw?.geen_btw && f.totaal != null && (() => {   // regels ≠ totaal; +21% enkel voorstellen als het dan klopt
