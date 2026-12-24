@@ -151,17 +151,19 @@ export function koppel(db, g) {
     const prijs = Number.isFinite(Number(r.prijs_per_eenheid)) && r.prijs_per_eenheid !== null ? rond(Number(r.prijs_per_eenheid))
       : Number.isFinite(Number(r.regeltotaal)) && r.regeltotaal !== null ? rond(Number(r.regeltotaal) / aantal) : null;
     const basis = { nr: i + 1, omschrijving: tekst(r.omschrijving) || '', productcode: tekst(r.productcode), aantal, prijs_per_eenheid: prijs };
-    // 23-12: kosten met een soort (verzending, licentie, investering, overige); een printer of toestel = investering
-    if (r.soort === 'kost' || (r.soort === 'artikel' && raadKostSoort(basis.omschrijving) === 'investering'))
-      return { ...basis, status: 'kost', soort: 'kost', kost_soort: geldigeKostSoort(r.kost_soort) || raadKostSoort(basis.omschrijving) };
-
-    // a/b: wat het ERP onthouden heeft bij deze leverancier
+    // a/b: wat het ERP onthouden heeft bij deze leverancier. 24-12: ook als de
+    // regel als kost gelezen werd — wat jij ooit als artikel koppelde (bv. lampjes
+    // voor projecten), blijft een artikel; de rest (bv. een verlengsnoer) een kost.
     if (lev) {
       const viaCode = basis.productcode && db.prepare('SELECT artikel_id FROM artikel_leveranciers WHERE leverancier_id = ? AND productcode = ? COLLATE NOCASE').get(lev.id, basis.productcode);
       const viaOms = !viaCode && basis.omschrijving && db.prepare('SELECT artikel_id FROM artikel_leveranciers WHERE leverancier_id = ? AND omschrijving = ? COLLATE NOCASE').get(lev.id, basis.omschrijving);
       const hit = viaCode || viaOms;
       if (hit) return { ...basis, status: 'herkend', soort: 'artikel', artikel_id: hit.artikel_id, artikel: artikelInfo(db, hit.artikel_id), via: viaCode ? 'productcode' : 'omschrijving' };
     }
+
+    // 23-12: kosten met een soort (verzending, licentie, investering, overige); een printer of toestel = investering
+    if (r.soort === 'kost' || (r.soort === 'artikel' && raadKostSoort(basis.omschrijving) === 'investering'))
+      return { ...basis, status: 'kost', soort: 'kost', kost_soort: geldigeKostSoort(r.kost_soort) || raadKostSoort(basis.omschrijving) };
     if (r.soort === 'filament') {
       const merk = zoekCompact(db, 'filament_merken', r.merk);
       const mat = zoekCompact(db, 'filament_materialen', r.materiaal);
