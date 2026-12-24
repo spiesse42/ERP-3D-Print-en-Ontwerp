@@ -17,6 +17,8 @@ import { logGebeurtenis } from '../domein/historiek.js';
 import { koppel, bevestig, catalogusVoorInstructie } from '../domein/factuurherkenning.js';
 import { leesFactuurMetGemini, maakInstructie, GEMINI_MODEL } from '../integraties/gemini.js';
 import { isUbl, leesUbl } from '../integraties/ubl.js';
+import { pdfTekst, leesAccountablePreview } from '../integraties/pdftekst.js';
+import JSZip from 'jszip';
 
 const r = Router();
 const TYPES = { 'application/pdf': '.pdf', 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/heic': '.heic', 'image/heif': '.heif' };
@@ -58,6 +60,11 @@ async function leesBestand(db, token, { buffer, mimetype, bestandsnaam, ext }) {
     }
     return { token, bestandsnaam, mimetype, model: null, bron: 'ubl', hoofdmodel: GEMINI_MODEL(), voorstel: koppel(db, u.gelezen) };
   }
+  // 24-12: PDF-preview van Accountable (vaste opmaak) → zonder Gemini
+  if (ext === '.pdf' || /pdf/i.test(mimetype)) {
+    const a = leesAccountablePreview(await pdfTekst(buffer));
+    if (a) return { token, bestandsnaam, mimetype, model: null, bron: 'tekst', hoofdmodel: GEMINI_MODEL(), voorstel: koppel(db, a) };
+  }
   const g = await leesFactuurMetGemini({ buffer, mimetype, bestandsnaam, instructie: maakInstructie(catalogusVoorInstructie(db)) });
   return { token, bestandsnaam, mimetype, model: g?._model ?? null, hoofdmodel: GEMINI_MODEL(), controle: g?._controle ?? null, voorstel: koppel(db, g) };
 }
@@ -73,7 +80,7 @@ export function uitkomstVan(v) {
 // het geen bestelbon is en de factuur nog niet in het ERP staat
 export const inboekbaar = v => v.documentsoort !== 'bestelbon' && !v.dubbel && !v.mogelijk_dubbel && !v.bestelling
   && (v.leverancier?.id || v.leverancier?.naam) && v.regels?.length > 0 && v.regels.every(r => r.soort === 'kost' || (r.soort === 'artikel' && r.artikel_id));
-const samenvatting = (v, bestandsnaam) => ({ bestandsnaam, inboekbaar: !!inboekbaar(v), kosten: (v.regels || []).filter(r => r.soort === 'kost').map(r => r.kost_soort), leverancier: v.leverancier?.naam || null, factuurnummer: v.factuurnummer || null, datum: v.datum || null,
+const samenvatting = (v, bestandsnaam) => ({ bestandsnaam, inboekbaar: !!inboekbaar(v), niet_ingedeeld: (v.regels || []).filter(r => !r.categorie_id).length, nieuwe_categorieen: v.nieuwe_categorieen || [], kosten: (v.regels || []).filter(r => r.soort === 'kost').map(r => r.kost_soort), leverancier: v.leverancier?.naam || null, factuurnummer: v.factuurnummer || null, datum: v.datum || null,
   totaal: v.totaal_factuur ?? null, regels: v.regels?.length || 0, klopt: v.klopt, aankoop: v.vergelijking?.aankoop?.nummer || v.mogelijk_dubbel?.nummer || v.bestelling?.nummer || null,
   verschillen: v.vergelijking?.verschillen?.length ?? v.mogelijk_dubbel?.vergelijking?.verschillen?.length ?? null, zonder_pdf: !!(v.vergelijking?.zonder_pdf) });
 
@@ -120,8 +127,13 @@ async function verwerkWachtrij(db) {
       const buffer = fs.readFileSync(path.join(tmpMap(), `${job.token}${m.ext}`));
       const res = await leesBestand(db, job.token, { buffer, mimetype: m.mimetype, bestandsnaam: m.bestandsnaam, ext: m.ext });
       fs.writeFileSync(path.join(tmpMap(), `${job.token}.res.json`), JSON.stringify(res));
+      const sam = samenvatting(res.voorstel, job.bestandsnaam);
+      let uitkomst = uitkomstVan(res.voorstel);
+      // 24-12: dezelfde factuur staat al eerder in de wachtrij (bv. twee keer in de export)
+      const twee = ['nieuw', 'mogelijk_dubbel'].includes(uitkomst) ? tweelingInWachtrij(db, job.id, sam) : null;
+      if (twee) { uitkomst = 'dubbel_wachtrij'; sam.dubbel_van = twee.bestandsnaam; }
       db.prepare(`UPDATE inlees_wachtrij SET status = 'klaar', uitkomst = ?, samenvatting = ?, fout = NULL, volgende_poging = NULL, gelezen_op = datetime('now') WHERE id = ?`)
-        .run(uitkomstVan(res.voorstel), JSON.stringify(samenvatting(res.voorstel, job.bestandsnaam)), job.id);
+        .run(uitkomst, JSON.stringify(sam), job.id);
     } catch (e) {
       const tekst = String(e.message || e).slice(0, 500);
       if (tijdelijkeFout(e) && job.pogingen < HERHAAL_MINUTEN.length) {
@@ -133,6 +145,17 @@ async function verwerkWachtrij(db) {
     }
     if (process.env.NODE_ENV !== 'test') await new Promise(r => setTimeout(r, 1500));   // Gemini niet overstelpen
   }
+}
+const levNorm = t => String(t || '').toLowerCase().replace(/\b(b\.?v\.?|n\.?v\.?|bvba|gmbh|ltd|limited|inc|pbc|sas|s\.?a\.?)\b/g, '').replace(/[^a-z0-9]/g, '');
+function tweelingInWachtrij(db, id, s) {
+  if (!s.leverancier) return null;
+  for (const j of db.prepare(`SELECT id, bestandsnaam, samenvatting FROM inlees_wachtrij WHERE id < ? AND samenvatting IS NOT NULL ORDER BY id`).all(id)) {
+    let o; try { o = JSON.parse(j.samenvatting); } catch { continue; }
+    if (levNorm(o.leverancier) !== levNorm(s.leverancier)) continue;
+    if (s.factuurnummer && o.factuurnummer ? String(o.factuurnummer).toLowerCase() === String(s.factuurnummer).toLowerCase()
+      : !s.factuurnummer && !o.factuurnummer && s.datum && o.datum === s.datum && s.totaal != null && Math.abs((o.totaal ?? -1e9) - s.totaal) <= 0.02) return j;
+  }
+  return null;
 }
 export const wachtrijKlaar = async () => { while (werker) await werker; };
 
@@ -156,6 +179,48 @@ r.post('/wachtrij', (req, res) => {
     }
     startWachtrij();
     res.status(201).json({ toegevoegd: lijst.length });
+  });
+});
+// 24-12: export van Accountable (zip): de aankoopfacturen in één keer in de
+// wachtrij. Enkel de map "Aankopen" (verkopen worden overgeslagen); een
+// bestand dat al in de wachtrij staat (zelfde inhoud), komt er niet opnieuw in.
+const uploadZip = multer({ storage: multer.memoryStorage(), limits: { fileSize: 300 * 1024 * 1024, files: 1 } });
+const ZIP_TYPES = { '.pdf': 'application/pdf', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.xml': 'application/xml' };
+r.post('/wachtrij/zip', (req, res) => {
+  uploadZip.single('bestand')(req, res, async (fout) => {
+    try {
+      if (fout) return res.status(400).json({ error: fout.code === 'LIMIT_FILE_SIZE' ? 'Het zip-bestand is groter dan 300 MB' : fout.message });
+      if (!req.file) return res.status(400).json({ error: 'Kies het zip-bestand (export van Accountable).' });
+      let zip;
+      try { zip = await JSZip.loadAsync(req.file.buffer); } catch { return res.status(400).json({ error: 'Dit is geen geldig zip-bestand.' }); }
+      const db = getDb();
+      ruimOp();
+      fs.mkdirSync(tmpMap(), { recursive: true });
+      const gekend = new Set(db.prepare(`SELECT token FROM inlees_wachtrij WHERE status <> 'afgehandeld'`).all()
+        .map(x => leesMeta(x.token)?.hash).filter(Boolean));
+      const ins = db.prepare('INSERT INTO inlees_wachtrij (token, bestandsnaam) VALUES (?, ?)');
+      const st = { toegevoegd: 0, overgeslagen_verkopen: 0, al_in_wachtrij: 0, ander_type: 0 };
+      const items = Object.values(zip.files).filter(f => !f.dir && !/(^|\/)(__MACOSX|\.)/.test(f.name));
+      for (const f of items) {
+        if (/(^|\/)verkopen\//i.test(f.name)) { st.overgeslagen_verkopen += 1; continue; }
+        const ext = path.extname(f.name).toLowerCase();
+        if (!ZIP_TYPES[ext]) { st.ander_type += 1; continue; }
+        const buffer = await f.async('nodebuffer');
+        const hash = crypto.createHash('sha256').update(buffer).digest('hex');
+        if (gekend.has(hash)) { st.al_in_wachtrij += 1; continue; }
+        gekend.add(hash);
+        const token = crypto.randomUUID();
+        const bestandsnaam = path.basename(f.name).slice(0, 200);
+        const e = ext === '.jpeg' ? '.jpg' : ext;
+        fs.writeFileSync(path.join(tmpMap(), `${token}${e}`), buffer);
+        fs.writeFileSync(path.join(tmpMap(), `${token}.json`), JSON.stringify({ bestandsnaam, mimetype: ZIP_TYPES[ext], ext: e, grootte: buffer.length, hash, bron: 'accountable' }));
+        ins.run(token, bestandsnaam);
+        st.toegevoegd += 1;
+      }
+      if (!st.toegevoegd && !st.al_in_wachtrij) return res.status(400).json({ error: 'Geen aankoopfacturen gevonden in dit zip-bestand.' });
+      startWachtrij();
+      res.status(201).json(st);
+    } catch (e) { res.status(500).json({ error: e.message }); }
   });
 });
 const leesJob = (db, id) => {
@@ -214,7 +279,7 @@ r.post('/wachtrij/:id/inboeken', (req, res) => {
     if (!inboekbaar(v)) throw new DomeinFout('Deze factuur vraagt een keuze (nieuw artikel of filament, al aanwezig, bestelling…): open "Nakijken".');
     const body = { leverancier: v.leverancier.id ? { id: v.leverancier.id } : v.leverancier, factuurnummer: v.factuurnummer, bestelnummer: v.bestelnummer, datum: v.datum,
       documentsoort: 'factuur', zonder_voorraad: !req.body?.voorraad, meteen_ontvangen: !!req.body?.voorraad,
-      regels: v.regels.map(r => ({ soort: r.soort, artikel_id: r.artikel_id || null, omschrijving: r.omschrijving, productcode: r.productcode, aantal: r.aantal, prijs_per_eenheid: r.prijs_per_eenheid, kost_soort: r.kost_soort })) };
+      regels: v.regels.map(r => ({ soort: r.soort, artikel_id: r.artikel_id || null, omschrijving: r.omschrijving, productcode: r.productcode, aantal: r.aantal, prijs_per_eenheid: r.prijs_per_eenheid, kost_soort: r.kost_soort, categorie_id: r.categorie_id ?? null })) };
     res.status(201).json(bevestigToken(db, j.token, body));
   } catch (e) { fout404(res, e); }
 });

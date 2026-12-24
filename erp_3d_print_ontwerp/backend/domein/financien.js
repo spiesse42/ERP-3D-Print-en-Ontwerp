@@ -35,12 +35,27 @@ function instelling(db, sleutel) {
 }
 const getal = w => { const n = parseFloat(String(w ?? '').replace(',', '.')); return Number.isFinite(n) ? n : null; };
 
-const AANKOOP_BEDRAG = `(SELECT COALESCE(SUM(r.aantal * COALESCE(r.prijs_per_eenheid, 0)), 0) FROM aankoop_regels r WHERE r.aankoop_id = a.id AND COALESCE(r.kost_soort, '') <> 'investering')`;
-// 23-12: aankopen opgesplitst: materiaal & voorraad (artikel/plaatshouder), kosten, investeringen
+// 24-12: per aankoopregel een categorie (telt als voorraad, kost, investering of privé)
+const TELT = "(SELECT c.telt_als FROM aankoop_categorieen c WHERE c.id = r.categorie_id)";
+const IS_INVESTERING = `(COALESCE(r.kost_soort, '') = 'investering' OR COALESCE(${TELT}, '') = 'investering')`;
+const IS_PRIVE = `COALESCE(${TELT}, '') = 'prive'`;
+const AANKOOP_BEDRAG = `(SELECT COALESCE(SUM(r.aantal * COALESCE(r.prijs_per_eenheid, 0)), 0) FROM aankoop_regels r WHERE r.aankoop_id = a.id AND NOT ${IS_INVESTERING} AND NOT ${IS_PRIVE})`;
+// 23-12: aankopen opgesplitst: materiaal & voorraad (artikel/plaatshouder of categorie "voorraad"), kosten, investeringen
 const AANKOOP_DEEL = waar => `(SELECT COALESCE(SUM(r.aantal * COALESCE(r.prijs_per_eenheid, 0)), 0) FROM aankoop_regels r WHERE r.aankoop_id = a.id AND ${waar})`;
-const MATERIAAL = AANKOOP_DEEL('(r.artikel_id IS NOT NULL OR r.plaatshouder_materiaal_id IS NOT NULL)');
-const KOSTEN = AANKOOP_DEEL("r.artikel_id IS NULL AND r.plaatshouder_materiaal_id IS NULL AND COALESCE(r.kost_soort, '') <> 'investering'");
-const INVESTERING = AANKOOP_DEEL("r.kost_soort = 'investering'");
+const IS_MATERIAAL = `(r.artikel_id IS NOT NULL OR r.plaatshouder_materiaal_id IS NOT NULL OR COALESCE(${TELT}, '') = 'voorraad')`;
+const MATERIAAL = AANKOOP_DEEL(`${IS_MATERIAAL} AND NOT ${IS_INVESTERING} AND NOT ${IS_PRIVE}`);
+const KOSTEN = AANKOOP_DEEL(`NOT ${IS_MATERIAAL} AND NOT ${IS_INVESTERING} AND NOT ${IS_PRIVE}`);
+const INVESTERING = AANKOOP_DEEL(`${IS_INVESTERING} AND NOT ${IS_PRIVE}`);
+
+// 24-12: aankopen van een jaar per categorie (incl. "niet ingedeeld")
+export function aankopenPerCategorie(db, jaar) {
+  const rijen = db.prepare(`SELECT c.id, COALESCE(c.naam, 'Niet ingedeeld') AS naam, c.telt_als, COUNT(*) AS regels,
+      ROUND(SUM(r.aantal * COALESCE(r.prijs_per_eenheid, 0)), 2) AS bedrag
+    FROM aankoop_regels r JOIN aankopen a ON a.id = r.aankoop_id LEFT JOIN aankoop_categorieen c ON c.id = r.categorie_id
+    WHERE a.besteld_op IS NOT NULL AND a.geannuleerd_op IS NULL AND substr(a.datum, 1, 4) = ?
+    GROUP BY c.id ORDER BY c.id IS NULL, bedrag DESC`).all(String(jaar));
+  return rijen;
+}
 
 export function beschikbareJaren(db) {
   const jaren = new Set([new Date().getFullYear()]);
@@ -103,7 +118,7 @@ export function jaarOverzicht(db, jaar) {
     arbeid: r2(gr.reduce((t, x) => t + x.arbeid, 0)), onvolledig: gr.some(x => x.onvolledig) };
   // 23-12: voorraad grondstoffen (vastgelegde voorraadlijsten 31/12): enkel wat verbruikt is, is kost
   const voorraad = voorraadwijziging(db, jaar);
-  return { jaar: Number(jaar), jaren: beschikbareJaren(db), maanden: rijen, totaal: { ...totaal, winst, winst_na_voorraad: voorraad ? r2(winst + voorraad.wijziging) : null }, voorraad, gratis, drempels: drempels(db, Number(jaar), { omzet: totaal.omzet, winst: voorraad ? r2(winst + voorraad.wijziging) : winst }) };
+  return { jaar: Number(jaar), jaren: beschikbareJaren(db), maanden: rijen, per_categorie: aankopenPerCategorie(db, jaar), totaal: { ...totaal, winst, winst_na_voorraad: voorraad ? r2(winst + voorraad.wijziging) : null }, voorraad, gratis, drempels: drempels(db, Number(jaar), { omzet: totaal.omzet, winst: voorraad ? r2(winst + voorraad.wijziging) : winst }) };
 }
 
 const KLANTNAAM = `CASE WHEN k.type = 'zakelijk' AND NULLIF(k.bedrijfsnaam,'') IS NOT NULL THEN k.bedrijfsnaam

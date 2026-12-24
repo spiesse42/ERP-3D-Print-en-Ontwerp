@@ -1,1 +1,0 @@
-var e=[[`verzending`,`Verzending`],[`licentie`,`Licentie / abonnement`],[`investering`,`Investering`],[`overige`,`Overige`]],t=t=>(e.find(([e])=>e===t)||[null,`Overige`])[1];export{t as n,e as t};

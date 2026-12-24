@@ -30,7 +30,7 @@ export function reserveModellen() {
 }
 export const geminiIngesteld = () => !!(process.env.GEMINI_API_KEY || '').trim();
 
-export function maakInstructie({ merken, materialen, kleuren, categorieen }) {
+export function maakInstructie({ merken, materialen, kleuren, categorieen, aankoopcategorieen = [] }) {
   return `Je leest een aankoopdocument voor 3D Plezier, een klein 3D-printbedrijf in België: een factuur, een kassabonnetje
 of een BESTELBEVESTIGING van een webshop (bestelbon, e-mail "Bedankt voor uw bestelling").
 3D Plezier / David Spiesschaert is altijd de KLANT, nooit de leverancier. De leverancier is de verkoper (bij een webshop: de webshop, bv. Joybuy).
@@ -45,8 +45,10 @@ Geef terug:
 - regels: ELKE regel van het document, over alle pagina's heen, in volgorde.
 
 Per regel:
-- soort: "filament" (een rol 3D-printfilament), "artikel" (een ander fysiek product dat we in voorraad houden: onderdelen, klein gereedschap, magneten, ringen, …) of "kost" (alles wat niet in voorraad gaat: verzending/freight/shipping/"Standard", verzendlabels, licenties, abonnementen, software, administratiekost, en een 3D-printer, machine of ander toestel)
+- soort: "filament" (een rol 3D-printfilament), "artikel" (een ander fysiek product dat we in voorraad houden omdat het IN of BIJ onze verkochte producten gaat: onderdelen, magneten, sleutelringen, verpakking) of "kost" (ook klein gereedschap, bureaumateriaal en werkmateriaal) (alles wat niet in voorraad gaat: verzending/freight/shipping/"Standard", verzendlabels, licenties, abonnementen, software, administratiekost, en een 3D-printer, machine of ander toestel)
 - kost_soort (enkel bij soort "kost"): "verzending" (verzending, verzendlabels), "licentie" (licentie, abonnement, lidmaatschap, software), "investering" (3D-printer, machine, toestel, groot gereedschap) of "overige"
+- categorie: de boekhoudkundige categorie van deze regel. Kies EXACT uit: ${aankoopcategorieen.join(', ') || '(leeg)'}.
+  Past echt geen enkele, geef dan een korte nieuwe categorienaam in het Nederlands (2 à 4 woorden, bv. "Marketing & drukwerk").
 - omschrijving: de productomschrijving zoals op de factuur, zonder marketingtekst (max. 120 tekens)
 - productcode: SKU / artikelnummer / productcode van de leverancier indien vermeld (bv. "A01-G7-1.75-1000-SPLFREE"), anders leeg
 - aantal: het aantal (rollen, stuks); in een bestelmail staat dat vaak achteraan als "x2"
@@ -84,6 +86,7 @@ export const SCHEMA = {
         properties: {
           soort: { type: 'STRING', enum: ['filament', 'artikel', 'kost'] },
           kost_soort: { type: 'STRING', enum: ['verzending', 'licentie', 'investering', 'overige'] },
+          categorie: { type: 'STRING' },
           omschrijving: { type: 'STRING' },
           productcode: { type: 'STRING' },
           aantal: { type: 'NUMBER' },

@@ -19,6 +19,7 @@
 //    meteen ontvangen in voorraad.
 
 import { raadKostSoort, geldigeKostSoort } from './kostsoort.js';
+import { deelVoorstelIn, categorieUitInvoer, deelAankoopIn, onthoud as onthoudCategorie } from './aankoopcategorieen.js';
 import { maakKleur, maakMateriaal, canoniekMerk } from './filamentcatalogus.js';
 import { DomeinFout, optioneelGetal, rond } from './hulp.js';
 import { leesArtikelInvoer, maakArtikel, weergaveNaam, zoekFilamentArtikel, gewichtUitTekst } from './artikelen.js';
@@ -34,6 +35,7 @@ export function catalogusVoorInstructie(db) {
   return {
     merken: namen('filament_merken'), materialen: namen('filament_materialen'), kleuren: namen('filament_kleuren'),
     categorieen: db.prepare('SELECT naam FROM categorieen WHERE ouder_id IS NULL ORDER BY naam').all().map(r => r.naam),
+    aankoopcategorieen: db.prepare('SELECT naam FROM aankoop_categorieen WHERE gearchiveerd = 0 ORDER BY volgorde, id').all().map(r => r.naam),
   };
 }
 
@@ -187,6 +189,8 @@ export function koppel(db, g) {
     return { ...basis, status: 'nieuw', soort: 'nieuw_artikel', nieuw_artikel: { type: 'artikel', naam, categorie_id: cat?.id ?? null } };
   });
 
+  // 24-12: categorie per regel; nieuwe categorie als niets past (voorstel van Gemini)
+  const nieuweCategorieen = deelVoorstelIn(db, regels, { leverancierId: lev?.id ?? null, gemini: Array.isArray(g?.regels) ? g.regels : [] });
   const som = rond(regels.reduce((s, r) => s + (r.prijs_per_eenheid ?? 0) * r.aantal, 0));
   const totaal = Number.isFinite(Number(g?.totaal_incl_btw)) && g?.totaal_incl_btw !== null ? rond(Number(g.totaal_incl_btw)) : null;
   const factuurnummer = tekst(g?.factuurnummer);
@@ -238,7 +242,7 @@ export function koppel(db, g) {
     documentsoort, bestelnummer,
     // factuur bij een openstaande bestelling (nog zonder factuurnummer)
     bestelling: documentsoort !== 'bestelbon' && bestelling && !bestelling.extern_factuurnummer ? bestelling : null,
-    regels,
+    regels, nieuwe_categorieen: nieuweCategorieen,
   };
 }
 
@@ -395,12 +399,12 @@ export function bevestig(db, invoer, bron = 'ocr') {
       const oms = tekst(r.omschrijving);
       if (!oms) throw new DomeinFout(`Regel ${i + 1}: vul een omschrijving in`);
       return { artikel_id: null, plaatshouder_materiaal_id: null, plaatshouder_kleur_id: null, omschrijving: oms, aantal, prijs_per_eenheid: prijs, kost_soort: geldigeKostSoort(r.kost_soort) || raadKostSoort(oms),
-        aankoop_regel_id: koppelId && r.aankoop_regel_id ? Number(r.aankoop_regel_id) : null };
+        ...categorieUitInvoer(db, r), aankoop_regel_id: koppelId && r.aankoop_regel_id ? Number(r.aankoop_regel_id) : null };
     }
     const artikelId = artikelVoorRegel(db, { ...r, prijs_per_eenheid: prijs }, i);
     onthoud(db, artikelId, levId, tekst(r.productcode), tekst(r.omschrijving));
     return { artikel_id: artikelId, plaatshouder_materiaal_id: null, plaatshouder_kleur_id: null, omschrijving: tekst(r.omschrijving), aantal, prijs_per_eenheid: prijs,
-      aankoop_regel_id: koppelId && r.aankoop_regel_id ? Number(r.aankoop_regel_id) : null };
+      ...categorieUitInvoer(db, r), aankoop_regel_id: koppelId && r.aankoop_regel_id ? Number(r.aankoop_regel_id) : null };
   });
 
   if (koppelId) return koppelFactuur(db, koppelId, { levId, factuurnummer, bestelnummer, regels, invoer, datum, bron });
@@ -455,8 +459,9 @@ function koppelFactuur(db, aankoopId, { levId, factuurnummer, bestelnummer, rege
   const gebruikt = new Set();
   const updPrijs = db.prepare('UPDATE aankoop_regels SET prijs_per_eenheid = ?, aantal = ? WHERE id = ?');
   const updPartij = db.prepare('UPDATE voorraad_partijen SET prijs_per_eenheid = ? WHERE aankoop_regel_id = ?');
-  const ins = db.prepare(`INSERT INTO aankoop_regels (aankoop_id, volgorde, artikel_id, plaatshouder_materiaal_id, plaatshouder_kleur_id, omschrijving, aantal, prijs_per_eenheid, kost_soort)
-    VALUES (?,?,?,?,?,?,?,?,?)`);
+  const ins = db.prepare(`INSERT INTO aankoop_regels (aankoop_id, volgorde, artikel_id, plaatshouder_materiaal_id, plaatshouder_kleur_id, omschrijving, aantal, prijs_per_eenheid, kost_soort, categorie_id, categorie_zelf)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`);
+  const updCat = db.prepare('UPDATE aankoop_regels SET categorie_id = ?, categorie_zelf = 1 WHERE id = ?');
   // 29-09: vangnet tegen dubbele regels. Een factuurregel zonder koppeling
   // (bv. filament dat pas bij het inlezen herkend werd, of verzending met een
   // andere naam) koppelt aan een nog vrije regel van de bestelling met
@@ -475,18 +480,21 @@ function koppelFactuur(db, aankoopId, { levId, factuurnummer, bestelnummer, rege
       gebruikt.add(o.id);
       if (r.aantal < o.ontvangen - 1e-9) throw new DomeinFout(`Regel ${i + 1}: er is al ${String(o.ontvangen).replace('.', ',')} ontvangen van ${o.weergave}; het aantal kan niet lager`);
       updPrijs.run(r.prijs_per_eenheid, r.aantal, o.id);
+      if (r.categorie_zelf && r.categorie_id) updCat.run(r.categorie_id, o.id);
       if (o.ontvangen > 0 && r.prijs_per_eenheid != null) {
         updPartij.run(r.prijs_per_eenheid, o.id);
         if (o.artikel_id) werkPrijzenBij(db, o.artikel_id, levId, r.prijs_per_eenheid);
       }
       bijgewerkt += 1;
     } else {
-      ins.run(aankoopId, volgorde++, r.artikel_id, null, null, r.omschrijving, r.aantal, r.prijs_per_eenheid, r.artikel_id ? null : (r.kost_soort || raadKostSoort(r.omschrijving)));
+      ins.run(aankoopId, volgorde++, r.artikel_id, null, null, r.omschrijving, r.aantal, r.prijs_per_eenheid, r.artikel_id ? null : (r.kost_soort || raadKostSoort(r.omschrijving)), r.categorie_id ?? null, r.categorie_zelf ? 1 : 0);
       toegevoegd += 1;
     }
   }
   db.prepare(`UPDATE aankopen SET extern_factuurnummer = COALESCE(?, extern_factuurnummer), extern_bestelnummer = COALESCE(extern_bestelnummer, ?),
     leverancier_id = COALESCE(leverancier_id, ?) WHERE id = ?`).run(factuurnummer, bestelnummer, levId, aankoopId);
+  for (const r of regels) if (r.categorie_zelf) onthoudCategorie(db, r.omschrijving, r.categorie_id);
+  deelAankoopIn(db, aankoopId);
   const nietOpFactuur = a.regels.filter(r => !gebruikt.has(r.id)).map(r => r.weergave);
   logGebeurtenis(db, 'aankoop', aankoopId, 'gewijzigd', `Factuur ${factuurnummer || ''} gekoppeld: ${bijgewerkt} regel${bijgewerkt === 1 ? '' : 's'} bijgewerkt (prijs${a.regels.some(r => r.ontvangen > 0) ? ', ook in voorraad' : ''})`
     + `${toegevoegd ? `, ${toegevoegd} toegevoegd` : ''}${nietOpFactuur.length ? `; niet op de factuur: ${nietOpFactuur.join(', ')}` : ''}`);
