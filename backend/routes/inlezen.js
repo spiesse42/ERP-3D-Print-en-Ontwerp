@@ -164,10 +164,10 @@ function planVolgende(db) {
 }
 // enkel fouten bij Google of in de verbinding; niet een te lang document e.d.
 const tijdelijkeFout = e => !!e?.tijdelijk && (!!e.status || !!e.timeout || /verbinding/i.test(e.message || ''));
-// 24-12: Google (gratis) laat ± 10 vragen per minuut toe → minstens 7 s tussen twee
-// lezingen met Gemini. Tijdens een pauze (limiet bereikt, overbelast) gaat de
+// 24-12: Google (gratis) laat voor Gemini Flash maar 5 vragen per minuut toe → 13 s tussen
+// twee lezingen met Gemini (een controlelezing telt ook mee). Tijdens een pauze (limiet bereikt, overbelast) gaat de
 // wachtrij door met wat zonder Gemini kan (PDF-previews van Accountable, UBL).
-export const GEMINI_TUSSENTIJD_MS = 7000;
+export const GEMINI_TUSSENTIJD_MS = 13000;
 const sqlTijd = ms => new Date(ms).toISOString().replace('T', ' ').slice(0, 19);
 // volgende middernacht in Californië (Pacific) + 5 min, als UTC-tijd voor de databank
 export function volgendeDagReset(nu = Date.now()) {
