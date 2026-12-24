@@ -42,7 +42,8 @@ const IS_PRIVE = `COALESCE(${TELT}, '') = 'prive'`;
 const AANKOOP_BEDRAG = `(SELECT COALESCE(SUM(r.aantal * COALESCE(r.prijs_per_eenheid, 0)), 0) FROM aankoop_regels r WHERE r.aankoop_id = a.id AND NOT ${IS_INVESTERING} AND NOT ${IS_PRIVE})`;
 // 23-12: aankopen opgesplitst: materiaal & voorraad (artikel/plaatshouder of categorie "voorraad"), kosten, investeringen
 const AANKOOP_DEEL = waar => `(SELECT COALESCE(SUM(r.aantal * COALESCE(r.prijs_per_eenheid, 0)), 0) FROM aankoop_regels r WHERE r.aankoop_id = a.id AND ${waar})`;
-const IS_MATERIAAL = `(r.artikel_id IS NOT NULL OR r.plaatshouder_materiaal_id IS NOT NULL OR COALESCE(${TELT}, '') = 'voorraad')`;
+// de categorie beslist (een artikel kan ook een kost zijn, bv. gereedschap); zonder categorie: artikel/filament = materiaal
+const IS_MATERIAAL = `(COALESCE(${TELT}, '') = 'voorraad' OR (r.categorie_id IS NULL AND (r.artikel_id IS NOT NULL OR r.plaatshouder_materiaal_id IS NOT NULL)))`;
 const MATERIAAL = AANKOOP_DEEL(`${IS_MATERIAAL} AND NOT ${IS_INVESTERING} AND NOT ${IS_PRIVE}`);
 const KOSTEN = AANKOOP_DEEL(`NOT ${IS_MATERIAAL} AND NOT ${IS_INVESTERING} AND NOT ${IS_PRIVE}`);
 const INVESTERING = AANKOOP_DEEL(`${IS_INVESTERING} AND NOT ${IS_PRIVE}`);
