@@ -249,17 +249,29 @@ export function koppel(db, g) {
 // 23-12: een factuur die al ingelezen is, vergelijken met de bewaarde aankoop.
 // Per factuurregel: zelfde artikel (of kostregel) → aantal en prijs; wat enkel
 // op de factuur of enkel in het ERP staat; datum, totaal en de PDF.
+// 24-12: welke regel van de aankoop hoort bij deze factuurregel? Zelfde artikel,
+// anders dezelfde naam (ook als de ene een artikel en de andere een kost is,
+// bv. eerst als artikel ingelezen, nu als kost), anders verzending ↔ verzending.
+const naamNorm = s => norm(s).replace(/\(inclusief korting\)/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const zelfdeNaam = (a, b) => { const x = naamNorm(a), y = naamNorm(b); return !!x && !!y && (x === y || (Math.min(x.length, y.length) >= 8 && (x.startsWith(y) || y.startsWith(x)))); };
+export function zoekRegel(vrij, r) {
+  let i = r.artikel_id ? vrij.findIndex(o => o.artikel_id === r.artikel_id) : -1;
+  if (i < 0) i = vrij.findIndex(o => [o.omschrijving, o.weergave].some(n => zelfdeNaam(n, r.omschrijving) || (r.artikel?.weergave && zelfdeNaam(n, r.artikel.weergave))));
+  if (i < 0 && (r.soort ? r.soort === 'kost' : !r.artikel_id) && raadKostSoort(r.omschrijving) === 'verzending') i = vrij.findIndex(o => o.soort === 'kost' && raadKostSoort(o.omschrijving) === 'verzending');
+  return i;
+}
 export function vergelijk(db, aankoopId, { regels, totaal, datum }) {
   const a = leesAankoop(db, aankoopId);
   const vrij = [...a.regels];
   const verschillen = [];
+  let herkend = 0;
   const bedrag = x => (x == null ? '—' : `€ ${Number(x).toFixed(2).replace('.', ',')}`);
   for (const r of regels) {
-    let i = vrij.findIndex(o => (r.artikel_id ? o.artikel_id === r.artikel_id : r.soort === 'kost' && o.soort === 'kost' && norm(o.omschrijving) === norm(r.omschrijving)));
-    if (i < 0 && r.soort === 'kost') i = vrij.findIndex(o => o.soort === 'kost');
+    const i = zoekRegel(vrij, r);
     const naam = r.artikel?.weergave || r.omschrijving || 'regel';
     if (i < 0) { verschillen.push({ soort: 'extra', tekst: `Enkel op de factuur: ${naam} (${String(r.aantal).replace('.', ',')} × ${bedrag(r.prijs_per_eenheid)})` }); continue; }
     const o = vrij.splice(i, 1)[0];
+    herkend += 1;
     if (Math.abs((o.aantal || 0) - (r.aantal || 0)) > 1e-6) verschillen.push({ soort: 'aantal', tekst: `${o.weergave}: aantal ${String(o.aantal).replace('.', ',')} in het ERP, ${String(r.aantal).replace('.', ',')} op de factuur` });
     if (r.prijs_per_eenheid != null && (o.prijs_per_eenheid == null || Math.abs(o.prijs_per_eenheid - r.prijs_per_eenheid) > 0.005)) verschillen.push({ soort: 'prijs', tekst: `${o.weergave}: prijs ${bedrag(o.prijs_per_eenheid)} in het ERP, ${bedrag(r.prijs_per_eenheid)} op de factuur` });
   }
@@ -267,7 +279,9 @@ export function vergelijk(db, aankoopId, { regels, totaal, datum }) {
   if (datum && a.datum !== datum) verschillen.push({ soort: 'datum', tekst: `Datum ${a.datum.split('-').reverse().join('/')} in het ERP, ${datum.split('-').reverse().join('/')} op de factuur` });
   if (totaal != null && Math.abs(a.totaal - totaal) > 0.02) verschillen.push({ soort: 'totaal', tekst: `Totaal ${bedrag(a.totaal)} in het ERP, ${bedrag(totaal)} op de factuur` });
   const zonderPdf = !a.bijlagen.length;
-  return { aankoop: { id: a.id, nummer: a.nummer, status: a.status, datum: a.datum, totaal: a.totaal }, verschillen, zonder_pdf: zonderPdf, klopt: !verschillen.length };
+  // herkend: hoeveel factuurregels een regel in het ERP vonden; ontbrekend: regels enkel in het ERP
+  return { aankoop: { id: a.id, nummer: a.nummer, status: a.status, datum: a.datum, totaal: a.totaal }, verschillen, zonder_pdf: zonderPdf, klopt: !verschillen.length,
+    herkend, factuurregels: regels.length, ontbrekend: vrij.map(o => ({ id: o.id, weergave: o.weergave, ontvangen: o.ontvangen })) };
 }
 
 const bestelNorm = s => String(s ?? '').replace(/[\s#-]/g, '').toLowerCase();
@@ -468,7 +482,7 @@ function koppelFactuur(db, aankoopId, { levId, factuurnummer, bestelnummer, rege
   // hetzelfde artikel, of aan de vrije kostregel.
   const vrij = a.regels.filter(o => !regels.some(r => r.aankoop_regel_id === o.id));
   for (const r of regels.filter(x => !x.aankoop_regel_id)) {
-    const i = vrij.findIndex(o => (r.artikel_id ? o.artikel_id === r.artikel_id : o.soort === 'kost'));
+    const i = zoekRegel(vrij, r);
     if (i >= 0) { r.aankoop_regel_id = vrij[i].id; vrij.splice(i, 1); }
   }
   let bijgewerkt = 0, toegevoegd = 0, volgorde = a.regels.length;
@@ -493,9 +507,19 @@ function koppelFactuur(db, aankoopId, { levId, factuurnummer, bestelnummer, rege
   }
   db.prepare(`UPDATE aankopen SET extern_factuurnummer = COALESCE(?, extern_factuurnummer), extern_bestelnummer = COALESCE(extern_bestelnummer, ?),
     leverancier_id = COALESCE(leverancier_id, ?) WHERE id = ?`).run(factuurnummer, bestelnummer, levId, aankoopId);
+  // 24-12: overnemen: regels die niet op de factuur staan (bv. dubbel ingelezen) weghalen, als er niets van ontvangen is
+  let verwijderd = 0;
+  const behouden = [];
+  if (invoer.overnemen && invoer.verwijder_ontbrekend) {
+    for (const o of a.regels.filter(x => !gebruikt.has(x.id))) {
+      if (o.ontvangen > 0) { behouden.push(o.weergave); continue; }
+      db.prepare('DELETE FROM aankoop_regels WHERE id = ?').run(o.id); gebruikt.add(o.id); verwijderd += 1;
+    }
+  }
   for (const r of regels) if (r.categorie_zelf) onthoudCategorie(db, r.omschrijving, r.categorie_id);
   deelAankoopIn(db, aankoopId);
   const nietOpFactuur = a.regels.filter(r => !gebruikt.has(r.id)).map(r => r.weergave);
+  if (verwijderd) logGebeurtenis(db, 'aankoop', aankoopId, 'gewijzigd', `${verwijderd} regel${verwijderd === 1 ? '' : 's'} verwijderd die niet op de factuur stonden${behouden.length ? `; behouden (al in voorraad ontvangen): ${behouden.join(', ')}` : ''}`);
   logGebeurtenis(db, 'aankoop', aankoopId, 'gewijzigd', `Factuur ${factuurnummer || ''} gekoppeld: ${bijgewerkt} regel${bijgewerkt === 1 ? '' : 's'} bijgewerkt (prijs${a.regels.some(r => r.ontvangen > 0) ? ', ook in voorraad' : ''})`
     + `${toegevoegd ? `, ${toegevoegd} toegevoegd` : ''}${nietOpFactuur.length ? `; niet op de factuur: ${nietOpFactuur.join(', ')}` : ''}`);
   if (invoer.zonder_voorraad) {
@@ -507,5 +531,5 @@ function koppelFactuur(db, aankoopId, { levId, factuurnummer, bestelnummer, rege
     if (open.length) ontvang(db, aankoopId, open.map(r => ({ regel_id: r.id, aantal: r.openstaand })), { datum, locatie: tekst(invoer.locatie) });
   } else if (!a.besteld_op) bestel(db, aankoopId);
   if (invoer.overnemen && datum && a.datum !== datum) db.prepare('UPDATE aankopen SET datum = ? WHERE id = ?').run(datum, aankoopId);
-  return { id: a.id, nummer: a.nummer, gekoppeld: true, bijgewerkt, toegevoegd, niet_op_factuur: nietOpFactuur };
+  return { id: a.id, nummer: a.nummer, gekoppeld: true, bijgewerkt, toegevoegd, niet_op_factuur: nietOpFactuur, verwijderd, behouden };
 }

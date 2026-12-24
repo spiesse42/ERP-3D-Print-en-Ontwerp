@@ -50,7 +50,15 @@ function Vergelijking({ titel, v, f, setF, doel = null }) {
         <label className="vinkje"><input type="radio" name="dubbelkeuze" checked={keuze === 'niets'} onChange={() => zet('niets')} /> Niets doen</label>
         <label className="vinkje"><input type="radio" name="dubbelkeuze" checked={keuze === 'nieuw'} onChange={() => zet('nieuw')} /> Toch als nieuwe aankoop</label>
       </div>
-      {keuze === 'overnemen' && <div className="sub" style={{ marginTop: 4 }}>Prijzen en aantallen van de factuur gaan naar de bestaande regels, regels die enkel op de factuur staan komen erbij. Regels die enkel in het ERP staan, blijven staan (verwijder ze zelf als ze fout zijn). Voorraadaantallen veranderen niet.</div>}
+      {/* 24-12: geen enkele regel herkend → overnemen zou alles dubbel zetten */}
+      {!v.klopt && v.herkend === 0 && v.factuurregels > 0 && <div className="sub" style={{ marginTop: 4, color: 'var(--crit)' }}><b>Geen enkele factuurregel herkend in {v.aankoop.nummer}.</b> Overnemen zou alle regels erbij zetten (dubbel). Kijk de aankoop zelf na, of kies "Niets doen".</div>}
+      {keuze === 'overnemen' && <div className="sub" style={{ marginTop: 4 }}>Prijzen en aantallen van de factuur gaan naar de bestaande regels{v.herkend != null ? ` (${v.herkend} van de ${v.factuurregels} herkend)` : ''}; regels die enkel op de factuur staan komen erbij. Voorraadaantallen veranderen niet.</div>}
+      {keuze === 'overnemen' && v.ontbrekend?.length > 0 && (
+        <label className="vinkje" style={{ marginTop: 4 }}>
+          <input type="checkbox" checked={!!f.verwijder_ontbrekend} onChange={e => setF(x => ({ ...x, verwijder_ontbrekend: e.target.checked }))} />
+          {' '}Regels die enkel in het ERP staan verwijderen ({v.ontbrekend.length}: {v.ontbrekend.map(o => o.weergave).join(', ')}){v.ontbrekend.some(o => o.ontvangen > 0) ? ' — wat al in voorraad ontvangen is, blijft staan' : ''}
+        </label>
+      )}
     </div>
   );
 }
@@ -122,7 +130,9 @@ export default function FactuurInlezen() {
         // 23-12: oude facturen (wachtrij) standaard zonder voorraad; al aanwezig met verschillen → standaard overnemen
         zonder_voorraad: uitWachtrij && v.documentsoort !== 'bestelbon', wachtrij_id: r.wachtrij_id || null,
         vergelijking: v.vergelijking || null, mogelijk_dubbel: v.mogelijk_dubbel || null,
-        overnemen: v.vergelijking ? !v.vergelijking.klopt : false,
+        // 24-12: enkel standaard overnemen als er regels herkend zijn; alles herkend → wat enkel in het ERP staat, standaard weg (dubbels)
+        overnemen: v.vergelijking ? !v.vergelijking.klopt && v.vergelijking.herkend !== 0 : false,
+        verwijder_ontbrekend: !!v.vergelijking && v.vergelijking.herkend > 0 && v.vergelijking.herkend === v.vergelijking.factuurregels && !v.vergelijking.ontbrekend?.some(o => o.ontvangen > 0),
         regels: v.regels.map((r0, i) => ({ ...r0, sleutel: i, aantal: naarInvoer(r0.aantal), prijs_per_eenheid: naarInvoer(r0.prijs_per_eenheid), artikel_id: r0.artikel_id ?? '', aankoop_regel_id: r0.aankoop_regel_id ?? '',
           categorie_id: r0.categorie_id ?? null, categorie_voorstel: r0.categorie_id ?? null, cat_nieuw: null })),
       });
@@ -173,7 +183,7 @@ export default function FactuurInlezen() {
       const body = {
         leverancier: f.leverancier.id ? { id: f.leverancier.id } : f.leverancier,
         documentsoort: f.documentsoort, bestelnummer: f.bestelnummer, aankoop_id: overneemDoel ? overneemDoel.id : koppel ? f.bestelling.id : null,
-        overnemen: !!overneemDoel, zonder_voorraad: !bestelbon && (f.zonder_voorraad || !!overneemDoel),
+        overnemen: !!overneemDoel, verwijder_ontbrekend: !!overneemDoel && !!f.verwijder_ontbrekend, zonder_voorraad: !bestelbon && (f.zonder_voorraad || !!overneemDoel),
         factuurnummer: bestelbon ? null : f.factuurnummer, datum: f.datum, meteen_ontvangen: !bestelbon && !overneemDoel && !f.zonder_voorraad && f.meteen_ontvangen, locatie: f.locatie, toch_dubbel: f.toch_dubbel,
         regels: f.regels.map(r => ({
           aankoop_regel_id: koppel && !overneemDoel && r.aankoop_regel_id ? Number(r.aankoop_regel_id) : null,
@@ -185,7 +195,7 @@ export default function FactuurInlezen() {
       };
       const ak = await api.post(`/inkoop/inlezen/${lees.token}/bevestig`, body);
       zetVuil(false);
-      melding(overneemDoel ? `Verschillen overgenomen in ${ak.nummer}: ${ak.bijgewerkt} regel${ak.bijgewerkt === 1 ? '' : 's'} bijgewerkt${ak.toegevoegd ? `, ${ak.toegevoegd} toegevoegd` : ''}.`
+      melding(overneemDoel ? `Verschillen overgenomen in ${ak.nummer}: ${ak.bijgewerkt} regel${ak.bijgewerkt === 1 ? '' : 's'} bijgewerkt${ak.toegevoegd ? `, ${ak.toegevoegd} toegevoegd` : ''}${ak.verwijderd ? `, ${ak.verwijderd} verwijderd` : ''}.`
         : ak.gekoppeld
         ? `Factuur gekoppeld aan ${ak.nummer}: ${ak.bijgewerkt} regel${ak.bijgewerkt === 1 ? '' : 's'} bijgewerkt${ak.toegevoegd ? `, ${ak.toegevoegd} toegevoegd` : ''}.`
         : bestelbon ? `Bestelling ${ak.nummer} aangemaakt (besteld). Ontvang de rollen als ze binnen zijn; de factuur koppel je later aan deze aankoop.`
