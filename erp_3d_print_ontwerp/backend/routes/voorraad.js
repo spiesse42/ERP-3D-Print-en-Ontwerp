@@ -390,6 +390,19 @@ function bronZoeker(db) {
 r.get('/te-bestellen', metFouten((req, res) => res.json(teBestellen(getDb()))));
 
 // ── Voorraadtelling ──────────────────────────────────────────────────────
+// 24-12: hoeveel er van elk artikel gekocht werd (alle bestelde, niet-geannuleerde
+// aankopen, ook historische "zonder voorraad") → bij de telling: verbruik = gekocht − geteld
+r.get('/telling/gekocht', metFouten((req, res) => {
+  const rijen = getDb().prepare(`SELECT r.artikel_id, ROUND(SUM(r.aantal), 4) AS gekocht, COUNT(DISTINCT a.id) AS aankopen,
+      MIN(a.datum) AS eerste, MAX(a.datum) AS laatste,
+      (SELECT l.naam FROM aankopen a2 JOIN aankoop_regels r2 ON r2.aankoop_id = a2.id LEFT JOIN leveranciers l ON l.id = a2.leverancier_id
+        WHERE r2.artikel_id = r.artikel_id AND a2.besteld_op IS NOT NULL AND a2.geannuleerd_op IS NULL ORDER BY a2.datum DESC, a2.id DESC LIMIT 1) AS leverancier
+    FROM aankoop_regels r JOIN aankopen a ON a.id = r.aankoop_id
+    WHERE r.artikel_id IS NOT NULL AND a.besteld_op IS NOT NULL AND a.geannuleerd_op IS NULL
+    GROUP BY r.artikel_id`).all();
+  res.json(Object.fromEntries(rijen.map(({ artikel_id, ...x }) => [artikel_id, x])));
+}));
+
 // 23-11: tellingslijst als Excel (afdrukken of invullen) en terug inlezen
 r.get('/telling.xlsx', async (req, res) => {
   try {
