@@ -203,6 +203,31 @@ function vreemdeMunt(g) {
   return { munt: m, koers: k?.koers ?? null, koersdatum: k?.koersdatum ?? null, origineel_totaal: Number.isFinite(Number(g.totaal_incl_btw)) ? Number(g.totaal_incl_btw) : null };
 }
 
+// 24-12: korting. Een kortingsregel (negatief bedrag, of "korting/discount/
+// rabatt/coupon/voucher/promo") wordt verdeeld over de andere regels met een
+// prijs, in verhouding tot hun bedrag — verzending deelt niet mee. Zo is de
+// kostprijs per rol/stuk wat je echt betaalde. Werkt ook als Gemini het
+// kortingsbedrag positief gaf (dan klopt het totaal enkel als het eraf gaat).
+const KORTING = /\b(korting|discount|rabatt|rabat|coupon|kortingscode|voucher|promo(?:tie|tion)?s?|reduction|réduction|actie)\b/i;
+export function verdeelKorting(regels, totaal) {
+  const bedrag = r => (r.prijs_per_eenheid ?? 0) * r.aantal;
+  const som = regels.reduce((t, r) => t + bedrag(r), 0);
+  const isKorting = r => r.soort === 'kost' && r.prijs_per_eenheid != null && (bedrag(r) < 0
+    || (KORTING.test(r.omschrijving || '') && bedrag(r) > 0 && totaal != null && Math.abs(som - 2 * bedrag(r) - totaal) <= 0.05));
+  const kort = regels.filter(isKorting);
+  if (!kort.length) return null;
+  const totaalKorting = kort.reduce((t, r) => t - Math.abs(bedrag(r)), 0);
+  for (const r of kort) regels.splice(regels.indexOf(r), 1);
+  const verzending = r => r.soort === 'kost' && raadKostSoort(r.omschrijving) === 'verzending';
+  let over = regels.filter(r => r.prijs_per_eenheid > 0 && !verzending(r));
+  if (!over.length) over = regels.filter(r => r.prijs_per_eenheid > 0);
+  const basis = over.reduce((t, r) => t + bedrag(r), 0);
+  if (!(basis > 0) || basis + totaalKorting < 0) { regels.push(...kort); return null; }   // kan niet verdelen: laten staan
+  const factor = (basis + totaalKorting) / basis;
+  for (const r of over) { r.prijs_voor_korting = r.prijs_per_eenheid; r.prijs_per_eenheid = rond(r.prijs_per_eenheid * factor); }
+  return { bedrag: rond(totaalKorting), pct: rond((1 - factor) * 100), omschrijving: kort.map(r => r.omschrijving).join(', '), verdeeld_over: over.length };
+}
+
 export function koppel(db, g) {
   const lev = zoekLeverancier(db, g?.leverancier);
   let gRegels = voegGesplitsteRegelsSamen(Array.isArray(g?.regels) ? g.regels : []);
@@ -266,8 +291,10 @@ export function koppel(db, g) {
   });
 
   // 24-12: categorie per regel; nieuwe categorie als niets past (voorstel van Gemini)
-  const nieuweCategorieen = deelVoorstelIn(db, regels, { leverancierId: lev?.id ?? null, leverancierNaam: tekst(g?.leverancier?.naam), gemini: Array.isArray(g?.regels) ? g.regels : [] });
   const totaal = Number.isFinite(Number(g?.totaal_incl_btw)) && g?.totaal_incl_btw !== null ? rond(Number(g.totaal_incl_btw)) : null;
+  // 24-12: korting als aparte regel → verdeeld over de producten (de kostprijs per stuk klopt dan)
+  const korting = verdeelKorting(regels, totaal);
+  const nieuweCategorieen = deelVoorstelIn(db, regels, { leverancierId: lev?.id ?? null, leverancierNaam: tekst(g?.leverancier?.naam), gemini: Array.isArray(g?.regels) ? g.regels : [] });
   // 24-12: prijzen excl. btw gelezen → btw bijrekenen (als het totaal dan klopt); geen btw op de factuur → melding
   const btw = verrekenBtw(regels, Array.isArray(g?.regels) ? g.regels : [], g, totaal);
   const som = rond(regels.reduce((s, r) => s + (r.prijs_per_eenheid ?? 0) * r.aantal, 0));
@@ -320,7 +347,7 @@ export function koppel(db, g) {
     documentsoort, bestelnummer,
     // factuur bij een openstaande bestelling (nog zonder factuurnummer)
     bestelling: documentsoort !== 'bestelbon' && bestelling && !bestelling.extern_factuurnummer ? bestelling : null,
-    regels, nieuwe_categorieen: nieuweCategorieen, btw, munt: munt || null,
+    regels, nieuwe_categorieen: nieuweCategorieen, btw, munt: munt || null, korting,
   };
 }
 
@@ -347,6 +374,7 @@ export function vergelijk(db, aankoopId, { regels, totaal, datum }) {
   for (const r of regels) {
     const i = zoekRegel(vrij, r);
     const naam = r.artikel?.weergave || r.omschrijving || 'regel';
+    if (i < 0 && r.soort === 'kost' && r.prijs_per_eenheid === 0) continue;   // 24-12: kost van € 0 (bv. gratis verzending) is geen verschil
     if (i < 0) { verschillen.push({ soort: 'extra', tekst: `Enkel op de factuur: ${naam} (${String(r.aantal).replace('.', ',')} × ${bedrag(r.prijs_per_eenheid)})` }); continue; }
     const o = vrij.splice(i, 1)[0];
     herkend += 1;
@@ -579,6 +607,7 @@ function koppelFactuur(db, aankoopId, { levId, factuurnummer, bestelnummer, rege
       }
       bijgewerkt += 1;
     } else {
+      if (invoer.overnemen && !r.artikel_id && r.prijs_per_eenheid === 0) continue;   // 24-12: overnemen: geen kostregel van € 0 bijzetten
       ins.run(aankoopId, volgorde++, r.artikel_id, null, null, r.omschrijving, r.aantal, r.prijs_per_eenheid, r.artikel_id ? null : (r.kost_soort || raadKostSoort(r.omschrijving)), r.categorie_id ?? null, r.categorie_zelf ? 1 : 0);
       toegevoegd += 1;
     }
