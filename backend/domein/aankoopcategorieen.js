@@ -230,7 +230,7 @@ export function deelVoorstelIn(db, regels, { leverancierId = null, leverancierNa
   const filament = sleutelId(db, 'filament');
   const nieuw = new Set();
   regels.forEach((r, i) => {
-    const g = String(gemini[i]?.categorie ?? '').trim();
+    const g = String((r._gcat !== undefined ? r._gcat : gemini[i]?.categorie) ?? '').trim();
     let v = r.soort === 'nieuw_filament' ? { id: filament, via: 'filament' }
       : raad({ omschrijving: r.omschrijving, artikel_id: r.artikel_id || null, leverancier_id: leverancierId, leverancier_naam: leverancierNaam });
     const bestaand = g ? perNaam.get(g.toLowerCase()) : null;

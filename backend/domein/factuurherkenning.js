@@ -152,7 +152,7 @@ export function vulAanUitOmschrijving(db, regels) {
 // dan worden de prijzen omgerekend. Geen btw op de factuur (0%, btw verlegd,
 // buitenland): geen_btw → melding bij het nakijken.
 export function verrekenBtw(regels, gRegels, g, totaal) {
-  const pct = i => { const p = gRegels[i]?.btw_pct; const n = Number(p); return p !== null && p !== undefined && p !== '' && Number.isFinite(n) && n >= 0 && n <= 30 ? n : null; };
+  const pct = i => { const p = regels[i]?._btw_pct !== undefined ? regels[i]._btw_pct : gRegels[i]?.btw_pct; const n = Number(p); return p !== null && p !== undefined && p !== '' && Number.isFinite(n) && n >= 0 && n <= 30 ? n : null; };
   const pcts = regels.map((_, i) => pct(i));
   const bedrag = g?.btw_bedrag !== null && g?.btw_bedrag !== undefined && g?.btw_bedrag !== '' ? Number(g.btw_bedrag) : null;
   const geenBtw = g?.btw_vermeld === false || (pcts.length > 0 && pcts.every(p => p === 0)) || (bedrag !== null && Number.isFinite(bedrag) && Math.abs(bedrag) < 0.005);
@@ -249,11 +249,22 @@ export function koppel(db, g) {
   const munt = vreemdeMunt(g);
   if (munt?.koers) {
     const x = v => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? v : rond(Number(v) * munt.koers));
-    gRegels = gRegels.map(r => ({ ...r, prijs_per_eenheid: x(r.prijs_per_eenheid), regeltotaal: x(r.regeltotaal) }));
+    gRegels = gRegels.map(r => ({ ...r, prijs_per_eenheid: x(r.prijs_per_eenheid), regeltotaal: x(r.regeltotaal), korting_regel: x(r.korting_regel) }));
     g = { ...g, totaal_incl_btw: x(g.totaal_incl_btw), btw_bedrag: x(g.btw_bedrag), totaal_excl_btw: x(g.totaal_excl_btw) };
   }
   g = { ...g, regels: gRegels };
-  const regels = vulAanUitOmschrijving(db, gRegels).map((r, i) => {
+  // 24-12: creditnota (geld terug): alle bedragen negatief, als kostregels
+  const creditnota = g?.documentsoort === 'creditnota';
+  if (creditnota && Number.isFinite(Number(g.totaal_incl_btw)) && g.totaal_incl_btw !== null) g = { ...g, totaal_incl_btw: -Math.abs(Number(g.totaal_incl_btw)) };
+  const regels = vulAanUitOmschrijving(db, gRegels).map((r0, i) => {
+    // 24-12: retour (negatief aantal, bv. "-1 × € 48,19") of creditnota → kostregel met een negatief bedrag
+    // (een artikel of filament kan geen negatieve prijs hebben; de voorraad pas je met de telling aan)
+    const ruw = Number(r0.aantal);
+    const retour = creditnota || (Number.isFinite(ruw) && ruw < 0);
+    const r = retour ? { ...r0, soort: 'kost', aantal: Math.abs(ruw) || 1,
+      prijs_per_eenheid: r0.prijs_per_eenheid == null || r0.prijs_per_eenheid === '' ? r0.prijs_per_eenheid : -Math.abs(Number(r0.prijs_per_eenheid)),
+      regeltotaal: r0.regeltotaal == null || r0.regeltotaal === '' ? r0.regeltotaal : -Math.abs(Number(r0.regeltotaal)),
+      omschrijving: /retour|terug|credit/i.test(r0.omschrijving || '') ? r0.omschrijving : `${tekst(r0.omschrijving) || 'Regel'} (retour)` } : r0;
     const aantal = Number(r.aantal) > 0 ? rond(Number(r.aantal)) : 1;
     let prijs = Number.isFinite(Number(r.prijs_per_eenheid)) && r.prijs_per_eenheid !== null ? rond(Number(r.prijs_per_eenheid))
       : Number.isFinite(Number(r.regeltotaal)) && r.regeltotaal !== null ? rond(Number(r.regeltotaal) / aantal) : null;
@@ -261,7 +272,9 @@ export function koppel(db, g) {
     const tot = r.regeltotaal !== null && r.regeltotaal !== undefined && r.regeltotaal !== '' ? Number(r.regeltotaal) : null;
     if (prijs && tot === 0) prijs = 0;
     const basis = { nr: i + 1, omschrijving: tekst(r.omschrijving) || '', productcode: tekst(r.productcode), aantal, prijs_per_eenheid: prijs,
-      ...(Number(r.korting_regel) ? { korting_regel: rond(Number(r.korting_regel)) } : {}) };   // 24-12: korting die al in de prijs zit
+      ...(Number(r.korting_regel) ? { korting_regel: rond(Number(r.korting_regel)) } : {}),   // 24-12: korting die al in de prijs zit
+      // 24-12: wat Gemini per regel gaf, aan de regel zelf (regels kunnen later samengevoegd worden; niet meer op positie)
+      _gcat: tekst(r.categorie), _btw_pct: r.btw_pct ?? null };
     // 24-12: opnieuw gekoppeld uit een eerder voorstel: hetzelfde artikel (als het nog bestaat)
     if (r._artikel_id && db.prepare('SELECT 1 FROM artikelen WHERE id = ? AND gearchiveerd = 0').get(r._artikel_id))
       return { ...basis, status: 'herkend', soort: 'artikel', artikel_id: r._artikel_id, artikel: artikelInfo(db, r._artikel_id), via: 'eerder' };
@@ -366,7 +379,7 @@ export function koppel(db, g) {
     documentsoort, bestelnummer,
     // factuur bij een openstaande bestelling (nog zonder factuurnummer)
     bestelling: documentsoort !== 'bestelbon' && bestelling && !bestelling.extern_factuurnummer ? bestelling : null,
-    regels, nieuwe_categorieen: nieuweCategorieen, btw, munt: munt || null, korting,
+    regels, nieuwe_categorieen: nieuweCategorieen, btw, munt: munt || null, korting, creditnota,
   };
 }
 

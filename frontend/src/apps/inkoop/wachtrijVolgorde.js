@@ -17,6 +17,7 @@ export const KENMERKEN = [
   ['verschil', 'Regels ≠ totaal', j => j.samenvatting?.klopt === false],
   ['geen_btw', 'Geen btw', j => !!j.samenvatting?.geen_btw],
   ['munt', 'Vreemde munt', j => !!j.samenvatting?.munt],
+  ['creditnota', 'Creditnota', j => !!j.samenvatting?.creditnota],
   ['korting', 'Met korting', j => j.samenvatting?.korting != null],
   ['nieuwe_cat', 'Nieuwe categorie', j => j.samenvatting?.nieuwe_categorieen?.length > 0],
   ['zonder_cat', 'Zonder categorie', j => j.samenvatting?.niet_ingedeeld > 0],

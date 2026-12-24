@@ -209,6 +209,7 @@ export default function FacturenBulk() {
                             {s.aankoop && <div className="sub">{s.aankoop}{s.verschillen ? ` · ${s.verschillen} verschil${s.verschillen === 1 ? '' : 'len'}` : ''}{s.zonder_pdf ? ' · nog zonder PDF' : ''}</div>}
                             {s.klopt === false && <div className="sub">regels ≠ totaal</div>}
                             {s.dubbel_van && <div className="sub">zelfde factuur als {s.dubbel_van}</div>}
+                            {s.creditnota && <div className="sub" style={{ color: 'var(--warn)' }}>creditnota (bedragen negatief)</div>}
                             {s.geen_btw && <div className="sub" style={{ color: 'var(--warn)' }}>geen btw op de factuur</div>}
                             {s.munt && <div className="sub" style={{ color: 'var(--warn)' }}>in {s.munt}: nakijken (omrekenen naar EUR)</div>}
                             {s.btw_bijgerekend && <div className="sub">btw bijgerekend ({s.btw_bijgerekend.join('/')}%)</div>}

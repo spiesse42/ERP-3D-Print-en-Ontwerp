@@ -201,6 +201,7 @@ export default function FactuurInlezen() {
         vergelijking: v.vergelijking || null, mogelijk_dubbel: v.mogelijk_dubbel || null,
         btw: v.btw || null,   // 24-12: { bijgerekend: [21] | null, geen_btw }
         korting: v.korting || null,   // 24-12: { bedrag, pct, omschrijving, verdeeld_over }
+        creditnota: !!v.creditnota,
         munt: v.munt || null, eur: '', // 24-12: { munt, koers, koersdatum, origineel_totaal } bij een factuur in vreemde munt
         // 24-12: enkel standaard overnemen als er regels herkend zijn; alles herkend → wat enkel in het ERP staat, standaard weg (dubbels)
         overnemen: v.vergelijking ? !v.vergelijking.klopt && v.vergelijking.herkend !== 0 : false,
@@ -421,6 +422,9 @@ export default function FactuurInlezen() {
             )}
             {f.korting?.op_artikels > 0 && (
               <div className="catvoorstel"><span><b>Korting op {f.korting.op_artikels} artikel{f.korting.op_artikels === 1 ? '' : 's'}:</b> verrekend in de prijs van dat artikel (zie "incl. korting" bij de regel).</span></div>
+            )}
+            {f.creditnota && (
+              <div className="catvoorstel" style={{ background: 'var(--warn-bg)' }}><span><b>Creditnota</b> (geld terug): alle bedragen staan negatief, als kostregels. Een teruggestuurd artikel pas je in de voorraad aan met de telling.</span></div>
             )}
             <MuntBalk f={f} setF={setF} melding={melding} />
             {!f.btw?.bijgerekend && !f.btw?.geen_btw && f.totaal != null && (() => {   // regels ≠ totaal; +21% enkel voorstellen als het dan klopt

@@ -12,6 +12,8 @@ optie() {
 if [ -f /data/options.json ]; then
   export GEMINI_API_KEY="$(optie gemini_api_key)"
   G="$(optie gemini_model)";  [ -n "$G" ] && export GEMINI_MODEL="$G"
+  # 24-12: reservemodellen bij een overbelast hoofdmodel ("geen" = niet gebruiken: de wachtrij probeert later opnieuw)
+  R="$(optie gemini_reserve)";  [ -n "$R" ] && export GEMINI_MODEL_RESERVE="$R"
   export SMTP_USER="$(optie smtp_user)"
   export SMTP_PASS="$(optie smtp_pass)"
   export SMTP_FROM="$(optie smtp_from)"

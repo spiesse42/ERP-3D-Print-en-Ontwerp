@@ -28,6 +28,7 @@ map:
 options:
   gemini_api_key: ""
   gemini_model: ""
+  gemini_reserve: ""
   smtp_user: ""
   smtp_pass: ""
   smtp_from: ""
@@ -44,6 +45,7 @@ options:
 schema:
   gemini_api_key: password?
   gemini_model: str?
+  gemini_reserve: str?
   smtp_user: email?
   smtp_pass: password?
   smtp_from: str?
