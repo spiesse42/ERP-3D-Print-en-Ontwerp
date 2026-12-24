@@ -168,3 +168,26 @@ test('F6. al ingelezen als artikels (met 2 dubbele regels), nu als kosten geleze
   assert.equal(na.regels.length, 2); assert.equal(na.totaal, 10.76);
   assert.deepEqual(na.regels.map(x => x.artikel_id), [a1, a2], 'de artikels blijven (geen kosten erbij)');
 });
+
+test('F7. zelfde factuur: wat ooit als artikel gekoppeld werd blijft artikel (lampjes), de rest kost (verlengsnoer); Financiën volgt de categorie', async () => {
+  const db = getDb();
+  const lev = ok(await vraag('POST', '/leveranciers', { naam: 'Winkel F7' }), 201).id;
+  const lamp = ok(await vraag('POST', '/voorraad/artikelen', { type: 'artikel', naam: 'Puck lampjes', wordt_gekocht: true }), 201).id;
+  db.prepare('INSERT INTO artikel_leveranciers (artikel_id, leverancier_id, omschrijving) VALUES (?,?,?)').run(lamp, lev, 'puck verlichting 3st multicolor');
+  const r = await lees({ documentsoort: 'factuur', leverancier: { naam: 'Winkel F7' }, factuurnummer: 'F7-1', datum: '2026-09-11', totaal_incl_btw: 12.95,
+    regels: [{ soort: 'kost', omschrijving: 'puck verlichting 3st multicolor', aantal: 1, prijs_per_eenheid: 6.96 },
+      { soort: 'kost', omschrijving: 'pro-max verlengsnoer wit 5m', aantal: 1, prijs_per_eenheid: 5.99 }] });
+  const [a, b] = r.voorstel.regels;
+  assert.deepEqual([a.soort, a.artikel_id, a.status], ['artikel', lamp, 'herkend']);
+  assert.deepEqual([b.soort, b.artikel_id ?? null], ['kost', null]);
+  assert.equal(b.categorie_id, db.prepare("SELECT id FROM aankoop_categorieen WHERE sleutel = 'bureau'").get().id);
+  const ak = ok(await vraag('POST', `/inkoop/inlezen/${r.token}/bevestig`, alsBody(r.voorstel, { zonder_voorraad: true })), 201);
+  const regels = db.prepare(`SELECT r.artikel_id, c.telt_als FROM aankoop_regels r LEFT JOIN aankoop_categorieen c ON c.id = r.categorie_id WHERE r.aankoop_id = ? ORDER BY r.volgorde`).all(ak.id);
+  assert.deepEqual(regels, [{ artikel_id: lamp, telt_als: 'voorraad' }, { artikel_id: null, telt_als: 'kost' }]);
+  // een artikel met een kost-categorie (bv. gereedschap als artikel bijgehouden) telt in Financiën als kost
+  const r1 = db.prepare('SELECT id FROM aankoop_regels WHERE aankoop_id = ? AND artikel_id = ?').get(ak.id, lamp).id;
+  const voor = ok(await vraag('GET', '/financien/overzicht?jaar=2026')).totaal;
+  ok(await vraag('POST', '/inkoop/categorieen/regels', { regel_ids: [r1], categorie_id: db.prepare("SELECT id FROM aankoop_categorieen WHERE sleutel = 'gereedschap'").get().id }));
+  const na = ok(await vraag('GET', '/financien/overzicht?jaar=2026')).totaal;
+  assert.equal(Math.round((na.kosten - voor.kosten) * 100) / 100, 6.96); assert.equal(Math.round((voor.materiaal - na.materiaal) * 100) / 100, 6.96);
+});
