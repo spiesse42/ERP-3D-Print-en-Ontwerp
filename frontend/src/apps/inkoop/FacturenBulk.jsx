@@ -5,6 +5,7 @@ import { useOmgeving } from '../../schil/Omgeving.jsx';
 import { ControlePaneel, Chip, Laden, Fout } from '../../schil/Weergaven.jsx';
 import { euro } from '../../lib/formaat.js';
 import { Link } from '../../schil/Schil.jsx';
+import { groep, VOLGORDE, sorteer } from './wachtrijVolgorde.js';
 
 // 23-12: (oude) aankoopfacturen in bulk inlezen. Een hele map PDF's in één
 // keer; het ERP leest ze één voor één in de achtergrond (Gemini) en zet ze
@@ -18,8 +19,7 @@ const UITKOMST = {
   bestelbon: ['b-neutral', 'Bestelbon', 'Een bestelbon, geen factuur.'],
   dubbel_wachtrij: ['b-warn', 'Dubbel in de lijst', 'Dezelfde factuur staat al eerder in deze lijst (bv. twee keer in de export): uit de lijst halen.'],
 };
-const groep = j => (j.status === 'wacht' || j.status === 'bezig' ? 'bezig' : j.status === 'fout' ? 'fout' : j.uitkomst || 'nieuw');
-const VOLGORDE = ['aanwezig_verschil', 'mogelijk_dubbel', 'dubbel_wachtrij', 'nieuw', 'bij_bestelling', 'bestelbon', 'aanwezig_ok', 'fout', 'bezig'];
+
 
 // 23-12: alles herkend → meteen inboeken, zonder nakijkscherm
 function InboekKeuze({ j, s, doe }) {
@@ -102,8 +102,7 @@ export default function FacturenBulk() {
     setBezig(false); await herlaad();
   }
   const tel = Object.fromEntries(VOLGORDE.map(g => [g, lijst.filter(j => groep(j) === g).length]));
-  const zichtbaar = lijst.filter(j => !filter || groep(j) === filter)
-    .sort((a, b) => VOLGORDE.indexOf(groep(a)) - VOLGORDE.indexOf(groep(b)) || a.id - b.id);
+  const zichtbaar = sorteer(lijst, filter);
   return (
     <>
       <ControlePaneel kruimels={[{ label: 'Facturen in bulk' }]}
@@ -157,7 +156,7 @@ export default function FacturenBulk() {
                     </td>
                     <td className="r" style={{ whiteSpace: 'nowrap' }}>
                       {j.status === 'klaar' && s.inboekbaar && g !== 'dubbel_wachtrij' && <InboekKeuze j={j} s={s} doe={doe} />}
-                      {j.status === 'klaar' && <button type="button" className={`btn klein${s.inboekbaar ? '' : ' primary'}`} onClick={() => navigeer(`/inkoop/inlezen?wachtrij=${j.id}`)}>Nakijken</button>}
+                      {j.status === 'klaar' && <button type="button" className={`btn klein${s.inboekbaar ? '' : ' primary'}`} onClick={() => navigeer(`/inkoop/inlezen?wachtrij=${j.id}${filter ? `&filter=${filter}` : ''}`)}>Nakijken</button>}
                       {j.status === 'klaar' && g === 'aanwezig_ok' && <button type="button" className="btn klein" onClick={() => doe(`/inkoop/inlezen/wachtrij/${j.id}/afhandelen`, 'Afgehandeld.', { pdf: true })}>Afhandelen</button>}
                       {j.status === 'wacht' && j.volgende_poging && <button type="button" className="btn klein" onClick={() => doe(`/inkoop/inlezen/wachtrij/${j.id}/opnieuw`, 'Wordt nu opnieuw geprobeerd.')}>Nu proberen</button>}
                       {j.status === 'fout' && <button type="button" className="btn klein" onClick={() => doe(`/inkoop/inlezen/wachtrij/${j.id}/opnieuw`, 'Opnieuw in de wachtrij.')}>Opnieuw</button>}
