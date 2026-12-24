@@ -130,6 +130,7 @@ export default function FactuurInlezen() {
         // 23-12: oude facturen (wachtrij) standaard zonder voorraad; al aanwezig met verschillen → standaard overnemen
         zonder_voorraad: uitWachtrij && v.documentsoort !== 'bestelbon', wachtrij_id: r.wachtrij_id || null,
         vergelijking: v.vergelijking || null, mogelijk_dubbel: v.mogelijk_dubbel || null,
+        btw: v.btw || null,   // 24-12: { bijgerekend: [21] | null, geen_btw }
         // 24-12: enkel standaard overnemen als er regels herkend zijn; alles herkend → wat enkel in het ERP staat, standaard weg (dubbels)
         overnemen: v.vergelijking ? !v.vergelijking.klopt && v.vergelijking.herkend !== 0 : false,
         verwijder_ontbrekend: !!v.vergelijking && v.vergelijking.herkend > 0 && v.vergelijking.herkend === v.vergelijking.factuurregels && !v.vergelijking.ontbrekend?.some(o => o.ontvangen > 0),
@@ -330,6 +331,22 @@ export default function FactuurInlezen() {
 
           <div className="tabpanel">
             <h3 className="kopje">Regels</h3>
+            {f.btw?.bijgerekend && (
+              <div className="catvoorstel"><span><b>Btw bijgerekend:</b> de prijzen stonden excl. btw op de factuur; {f.btw.bijgerekend.join('% / ')}% btw is bijgeteld zodat het totaal klopt. Het ERP rekent altijd met prijzen incl. btw.</span></div>
+            )}
+            {f.btw?.geen_btw && (
+              <div className="catvoorstel" style={{ background: 'var(--warn-bg)' }}><span><b>Geen btw op deze factuur</b> (0%, btw verlegd, vrijgesteld of buitenland). De prijzen zijn zonder btw overgenomen. Klopt dat niet, kijk dan de prijzen na.</span></div>
+            )}
+            {!f.btw?.bijgerekend && !f.btw?.geen_btw && f.totaal != null && (() => {   // manueel: prijzen excl. btw → +21%
+              const som = f.regels.reduce((t, r) => { const a = uitInvoer(r.aantal), p = uitInvoer(r.prijs_per_eenheid); return t + (a > 0 && p >= 0 && p !== null ? a * p : 0); }, 0);
+              if (Math.abs(som - f.totaal) <= 0.05) return null;
+              return (
+                <div className="catvoorstel" style={{ background: 'var(--warn-bg)' }}>
+                  <span>De regels ({euro(Math.round(som * 100) / 100)}) kloppen niet met het totaal ({euro(f.totaal)}). Staan de prijzen excl. btw op de factuur?</span>
+                  <button type="button" className="btn klein" onClick={() => setF(x => ({ ...x, btw: { bijgerekend: [21], geen_btw: false }, regels: x.regels.map(r => { const p = uitInvoer(r.prijs_per_eenheid); return p === null || Number.isNaN(p) ? r : { ...r, prijs_per_eenheid: naarInvoer(Math.round(p * 1.21 * 1e4) / 1e4) }; }) }))}>+21% btw bijrekenen</button>
+                </div>
+              );
+            })()}
             {(() => {   // 24-12: nieuwe categorieën voorgesteld bij het inlezen
               const per = new Map();
               f.regels.forEach((r, i) => { if (r.nieuwe_categorie && !r.categorie_id && !r.cat_nieuw) per.set(r.nieuwe_categorie, [...(per.get(r.nieuwe_categorie) || []), i]); });
