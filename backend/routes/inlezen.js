@@ -81,7 +81,7 @@ export function uitkomstVan(v) {
 // het geen bestelbon is en de factuur nog niet in het ERP staat
 export const inboekbaar = v => v.documentsoort !== 'bestelbon' && !v.munt && !v.dubbel && !v.mogelijk_dubbel && !v.bestelling
   && (v.leverancier?.id || v.leverancier?.naam) && v.regels?.length > 0 && v.regels.every(r => r.soort === 'kost' || (r.soort === 'artikel' && r.artikel_id));
-const samenvatting = (v, bestandsnaam) => ({ bestandsnaam, inboekbaar: !!inboekbaar(v), munt: v.munt?.munt || null, geen_btw: !!v.btw?.geen_btw, btw_bijgerekend: v.btw?.bijgerekend || null, niet_ingedeeld: (v.regels || []).filter(r => !r.categorie_id).length, nieuwe_categorieen: v.nieuwe_categorieen || [], kosten: (v.regels || []).filter(r => r.soort === 'kost').map(r => r.kost_soort), leverancier: v.leverancier?.naam || null, factuurnummer: v.factuurnummer || null, datum: v.datum || null,
+const samenvatting = (v, bestandsnaam) => ({ bestandsnaam, inboekbaar: !!inboekbaar(v), korting: v.korting?.bedrag ?? null, munt: v.munt?.munt || null, geen_btw: !!v.btw?.geen_btw, btw_bijgerekend: v.btw?.bijgerekend || null, niet_ingedeeld: (v.regels || []).filter(r => !r.categorie_id).length, nieuwe_categorieen: v.nieuwe_categorieen || [], kosten: (v.regels || []).filter(r => r.soort === 'kost').map(r => r.kost_soort), leverancier: v.leverancier?.naam || null, factuurnummer: v.factuurnummer || null, datum: v.datum || null,
   totaal: v.totaal_factuur ?? null, regels: v.regels?.length || 0, klopt: v.klopt, aankoop: v.vergelijking?.aankoop?.nummer || v.mogelijk_dubbel?.nummer || v.bestelling?.nummer || null,
   verschillen: v.vergelijking?.verschillen?.length ?? v.mogelijk_dubbel?.vergelijking?.verschillen?.length ?? null, zonder_pdf: !!(v.vergelijking?.zonder_pdf) });
 

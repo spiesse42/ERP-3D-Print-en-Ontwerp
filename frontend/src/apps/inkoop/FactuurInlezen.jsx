@@ -6,7 +6,7 @@ import { useOmgeving } from '../../schil/Omgeving.jsx';
 import { ControlePaneel, Veld, Fout } from '../../schil/Weergaven.jsx';
 import Icoon from '../../schil/Icoon.jsx';
 import AankoopCategorie from '../../components/AankoopCategorie.jsx';
-import { naTeKijken } from './wachtrijVolgorde.js';
+import { naTeKijken, naarQuery, uitParams } from './wachtrijVolgorde.js';
 import { euro, naarInvoer, uitInvoer } from '../../lib/formaat.js';
 
 // Factuur, bonnetje of BESTELBON inlezen (stap 3c; bestelbon 25-09):
@@ -162,24 +162,24 @@ export default function FactuurInlezen() {
   const [params] = useSearchParams();
   const wachtrijId = params.get('wachtrij');
   // 24-12: bladeren door de wachtrij (zelfde volgorde en filter als Facturen in bulk)
-  const wFilter = params.get('filter') || null;
+  const wF = useMemo(() => uitParams(params), [params]);   // filters en sortering van de lijst
+  const lijstPad = `/inkoop/bulk${naarQuery(wF) ? `?${naarQuery(wF).slice(1)}` : ''}`;
   const { data: wachtrij, herlaad: herlaadWachtrij } = useData(wachtrijId ? '/inkoop/inlezen/wachtrij' : null);
-  const reeks = useMemo(() => naTeKijken(wachtrij?.lijst || [], wFilter), [wachtrij, wFilter]);
+  const reeks = useMemo(() => naTeKijken(wachtrij?.lijst || [], wF), [wachtrij, wF]);
   const pos = reeks.findIndex(j => String(j.id) === String(wachtrijId));
-  const open = j => navigeer(`/inkoop/inlezen?wachtrij=${j.id}${wFilter ? `&filter=${wFilter}` : ''}`);
+  const open = j => navigeer(`/inkoop/inlezen?wachtrij=${j.id}${naarQuery(wF)}`);
   // bladeren: enkel vragen als je in deze factuur iets aanpaste
   const begin = useRef(null);
-  const blader = async j => {
-    if (begin.current && f && JSON.stringify(f) !== begin.current.json
-      && !await vraag({ titel: 'Wijzigingen niet verwerkt', tekst: 'Je paste iets aan in deze factuur, maar verwerkte ze nog niet. Toch naar een andere factuur gaan? Je aanpassingen gaan verloren.', bevestigLabel: 'Verder bladeren', annuleerLabel: 'Blijven' })) return;
-    zetVuil(false); open(j);
-  };
+  const magWeg = async () => !(begin.current && f && JSON.stringify(f) !== begin.current.json)
+    || vraag({ titel: 'Wijzigingen niet verwerkt', tekst: 'Je paste iets aan in deze factuur, maar verwerkte ze nog niet. Toch weggaan? Je aanpassingen gaan verloren.', bevestigLabel: 'Weggaan', annuleerLabel: 'Blijven' });
+  const blader = async j => { if (!await magWeg()) return; zetVuil(false); open(j); };
+  const naarLijst = async () => { if (!await magWeg()) return; zetVuil(false); navigeer(lijstPad); };
   // na verwerken: de volgende (of de vorige als dit de laatste was); niets meer → terug naar de lijst
   const naVerwerken = tekst => {
     const rest = reeks.filter(j => String(j.id) !== String(wachtrijId));
     const volgende = pos >= 0 ? (reeks[pos + 1] || reeks[pos - 1]) : rest[0];
     if (volgende) { melding(`${tekst} Volgende factuur geopend (nog ${rest.length}).`); open(volgende); }
-    else { melding(`${tekst} Alle facturen in deze lijst zijn nagekeken.`); navigeer('/inkoop/bulk'); }
+    else { melding(`${tekst} Alle facturen in deze lijst zijn nagekeken.`); navigeer(lijstPad); }
   };
   useEffect(() => { if (wachtrijId) herlaadWachtrij(); }, [wachtrijId, herlaadWachtrij]);
   useEffect(() => { if (fase === 'nakijken' && f && lees && begin.current?.token !== lees.token) begin.current = { token: lees.token, json: JSON.stringify(f) }; }, [fase, f, lees]);
@@ -327,7 +327,7 @@ export default function FactuurInlezen() {
         <div className="sheet">
           <div className="sheet-bar">
             <div className="links">
-              {f.wachtrij_id ? <button type="button" className="btn terug" onClick={() => navigeer('/inkoop/bulk')}><Icoon naam="pijlLinks" maat={16} /> Naar de lijst</button>
+              {f.wachtrij_id ? <button type="button" className="btn terug" onClick={naarLijst}><Icoon naam="pijlLinks" maat={16} /> Naar de lijst</button>
                 : <button type="button" className="btn terug" onClick={() => { zetVuil(false); setFase('kiezen'); setF(null); }}><Icoon naam="pijlLinks" maat={16} /> Ander document</button>}
               {f.wachtrij_id && reeks.length > 0 && (
                 <span className="bladeren">
