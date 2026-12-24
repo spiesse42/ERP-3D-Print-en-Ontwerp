@@ -329,3 +329,29 @@ test('F12. korting op het totaal → aparte negatieve regel (categorie van de pr
   assert.deepEqual([a.prijs_per_eenheid, a.korting_regel, r3.voorstel.regels.length], [16, -4, 3]);
   assert.equal(r3.voorstel.korting.op_artikels, 1); assert.equal(r3.voorstel.korting.op_totaal, null); assert.equal(r3.voorstel.klopt, true);
 });
+
+test('F13. dubbele regels mét ontvangen voorraad weghalen bij overnemen: regel weg, voorraad blijft zoals geteld', async () => {
+  const db = getDb();
+  const lev = ok(await vraag('POST', '/leveranciers', { naam: 'Winkel F13' }), 201).id;
+  const a1 = ok(await vraag('POST', '/voorraad/artikelen', { type: 'artikel', naam: 'Lampje F13', wordt_gekocht: true }), 201).id;
+  const a2 = ok(await vraag('POST', '/voorraad/artikelen', { type: 'artikel', naam: 'Lampje F13 (inclusief korting)', wordt_gekocht: true }), 201).id;
+  const ak = ok(await vraag('POST', '/inkoop/aankopen', { leverancier_id: lev, extern_factuurnummer: 'F13-1', datum: '2026-08-18', regels: [
+    { soort: 'artikel', artikel_id: a1, aantal: 1, prijs_per_eenheid: 1.88 }, { soort: 'artikel', artikel_id: a2, aantal: 1, prijs_per_eenheid: 1.88 }] }), 201);
+  ok(await vraag('POST', `/inkoop/aankopen/${ak.id}/bestellen`, {}));
+  const regels = ok(await vraag('GET', `/inkoop/aankopen/${ak.id}`)).regels;
+  ok(await vraag('POST', `/inkoop/aankopen/${ak.id}/ontvangen`, { lijnen: regels.map(x => ({ regel_id: x.id, aantal: 1 })) }));
+  const voor = db.prepare('SELECT COALESCE(SUM(aantal_resterend), 0) n FROM voorraad_partijen WHERE artikel_id = ?').get(a2).n;
+  const r = await lees({ documentsoort: 'factuur', leverancier: { naam: 'Winkel F13' }, factuurnummer: 'F13-1', datum: '2026-08-18', totaal_incl_btw: 1.88,
+    regels: [{ soort: 'kost', omschrijving: 'Lampje F13', aantal: 1, prijs_per_eenheid: 1.88 }] });
+  assert.equal(r.voorstel.vergelijking.herkend, 1);
+  assert.equal(r.voorstel.vergelijking.ontbrekend[0].ontvangen, 1);
+  const uit = ok(await vraag('POST', `/inkoop/inlezen/${r.token}/bevestig`, alsBody(r.voorstel, { aankoop_id: ak.id, overnemen: true, zonder_voorraad: true, verwijder_ontbrekend: true })), 201);
+  assert.equal(uit.verwijderd, 1); assert.deepEqual(uit.behouden, ['Lampje F13 (inclusief korting)']);
+  const na = ok(await vraag('GET', `/inkoop/aankopen/${ak.id}`));
+  assert.equal(na.regels.length, 1); assert.equal(na.totaal, 1.88);
+  assert.equal(db.prepare('SELECT COALESCE(SUM(aantal_resterend), 0) n FROM voorraad_partijen WHERE artikel_id = ?').get(a2).n, voor, 'voorraad onveranderd');
+  // opnieuw inlezen → klopt
+  const r2 = await lees({ documentsoort: 'factuur', leverancier: { naam: 'Winkel F13' }, factuurnummer: 'F13-1', datum: '2026-08-18', totaal_incl_btw: 1.88,
+    regels: [{ soort: 'kost', omschrijving: 'Lampje F13', aantal: 1, prijs_per_eenheid: 1.88 }] });
+  assert.equal(r2.voorstel.vergelijking.klopt, true, JSON.stringify(r2.voorstel.vergelijking.verschillen));
+});
