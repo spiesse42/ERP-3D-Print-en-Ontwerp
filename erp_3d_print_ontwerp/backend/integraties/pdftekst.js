@@ -34,7 +34,7 @@ export function leesAccountablePreview(tekst) {
     if (!m) { if (!/^↳|^-?€\s?-?[\d.,]+$/.test(l)) blok.push(l); continue; }   // kortingsregels: zitten al in het bedrag
     const aantal = getal(m[1]) || 1, pct = Number(m[3]), bedrag = getal(m[4]);
     const incl = bedrag == null ? null : r2(bedrag * (1 + pct / 100));
-    regels.push({ soort: 'kost', omschrijving: (blok[0] || 'Regel').slice(0, 120), aantal, prijs_per_eenheid: incl == null ? null : r2(incl / aantal), regeltotaal: incl });
+    regels.push({ soort: 'kost', omschrijving: (blok[0] || 'Regel').slice(0, 120), aantal, prijs_per_eenheid: incl == null ? null : Math.round(incl / aantal * 1e4) / 1e4, regeltotaal: incl, btw_pct: pct });
     blok = [];
   }
   if (!regels.length) return null;

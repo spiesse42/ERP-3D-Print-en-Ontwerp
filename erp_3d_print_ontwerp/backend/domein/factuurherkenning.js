@@ -144,6 +144,32 @@ export function vulAanUitOmschrijving(db, regels) {
   return uit;
 }
 
+// 24-12: btw. Het ERP rekent met prijzen INCL. btw. Leest Gemini (of een
+// reservemodel) de prijzen excl. btw terwijl de btw apart vermeld staat, dan
+// klopt de som van de regels niet met het totaal. Klopt ze wél na het
+// bijrekenen van de btw (per regel het tarief van de factuur, anders 21%),
+// dan worden de prijzen omgerekend. Geen btw op de factuur (0%, btw verlegd,
+// buitenland): geen_btw → melding bij het nakijken.
+export function verrekenBtw(regels, gRegels, g, totaal) {
+  const pct = i => { const p = gRegels[i]?.btw_pct; const n = Number(p); return p !== null && p !== undefined && p !== '' && Number.isFinite(n) && n >= 0 && n <= 30 ? n : null; };
+  const pcts = regels.map((_, i) => pct(i));
+  const bedrag = g?.btw_bedrag !== null && g?.btw_bedrag !== undefined && g?.btw_bedrag !== '' ? Number(g.btw_bedrag) : null;
+  const geenBtw = g?.btw_vermeld === false || (pcts.length > 0 && pcts.every(p => p === 0)) || (bedrag !== null && Number.isFinite(bedrag) && Math.abs(bedrag) < 0.005);
+  const uit = { geen_btw: !!geenBtw, bijgerekend: null };
+  if (totaal === null || geenBtw) return uit;
+  const met = regels.filter(r => r.prijs_per_eenheid != null);
+  if (!met.length) return uit;
+  const tol = 0.02 + 0.005 * met.length;
+  const somVan = f => met.reduce((t, r) => t + f(r) * r.aantal, 0);
+  if (Math.abs(somVan(r => r.prijs_per_eenheid) - totaal) <= tol) return uit;
+  const tarief = r => pcts[regels.indexOf(r)] ?? 21;
+  const incl = r => rond(r.prijs_per_eenheid * (1 + tarief(r) / 100));
+  if (Math.abs(somVan(incl) - totaal) > tol) return uit;
+  for (const r of met) { r.prijs_excl = r.prijs_per_eenheid; r.prijs_per_eenheid = incl(r); }
+  uit.bijgerekend = [...new Set(met.map(tarief))].sort((a, b) => a - b);
+  return uit;
+}
+
 export function koppel(db, g) {
   const lev = zoekLeverancier(db, g?.leverancier);
   const regels = vulAanUitOmschrijving(db, Array.isArray(g?.regels) ? g.regels : []).map((r, i) => {
@@ -151,6 +177,9 @@ export function koppel(db, g) {
     const prijs = Number.isFinite(Number(r.prijs_per_eenheid)) && r.prijs_per_eenheid !== null ? rond(Number(r.prijs_per_eenheid))
       : Number.isFinite(Number(r.regeltotaal)) && r.regeltotaal !== null ? rond(Number(r.regeltotaal) / aantal) : null;
     const basis = { nr: i + 1, omschrijving: tekst(r.omschrijving) || '', productcode: tekst(r.productcode), aantal, prijs_per_eenheid: prijs };
+    // 24-12: opnieuw gekoppeld uit een eerder voorstel: hetzelfde artikel (als het nog bestaat)
+    if (r._artikel_id && db.prepare('SELECT 1 FROM artikelen WHERE id = ? AND gearchiveerd = 0').get(r._artikel_id))
+      return { ...basis, status: 'herkend', soort: 'artikel', artikel_id: r._artikel_id, artikel: artikelInfo(db, r._artikel_id), via: 'eerder' };
     // a/b: wat het ERP onthouden heeft bij deze leverancier. 24-12: ook als de
     // regel als kost gelezen werd — wat jij ooit als artikel koppelde (bv. lampjes
     // voor projecten), blijft een artikel; de rest (bv. een verlengsnoer) een kost.
@@ -193,8 +222,10 @@ export function koppel(db, g) {
 
   // 24-12: categorie per regel; nieuwe categorie als niets past (voorstel van Gemini)
   const nieuweCategorieen = deelVoorstelIn(db, regels, { leverancierId: lev?.id ?? null, gemini: Array.isArray(g?.regels) ? g.regels : [] });
-  const som = rond(regels.reduce((s, r) => s + (r.prijs_per_eenheid ?? 0) * r.aantal, 0));
   const totaal = Number.isFinite(Number(g?.totaal_incl_btw)) && g?.totaal_incl_btw !== null ? rond(Number(g.totaal_incl_btw)) : null;
+  // 24-12: prijzen excl. btw gelezen → btw bijrekenen (als het totaal dan klopt); geen btw op de factuur → melding
+  const btw = verrekenBtw(regels, Array.isArray(g?.regels) ? g.regels : [], g, totaal);
+  const som = rond(regels.reduce((s, r) => s + (r.prijs_per_eenheid ?? 0) * r.aantal, 0));
   const factuurnummer = tekst(g?.factuurnummer);
   const bestelnummer = tekst(g?.bestelnummer);
   const documentsoort = ['factuur', 'bonnetje', 'bestelbon'].includes(g?.documentsoort) ? g.documentsoort
@@ -244,7 +275,7 @@ export function koppel(db, g) {
     documentsoort, bestelnummer,
     // factuur bij een openstaande bestelling (nog zonder factuurnummer)
     bestelling: documentsoort !== 'bestelbon' && bestelling && !bestelling.extern_factuurnummer ? bestelling : null,
-    regels, nieuwe_categorieen: nieuweCategorieen,
+    regels, nieuwe_categorieen: nieuweCategorieen, btw,
   };
 }
 
@@ -275,7 +306,7 @@ export function vergelijk(db, aankoopId, { regels, totaal, datum }) {
     const o = vrij.splice(i, 1)[0];
     herkend += 1;
     if (Math.abs((o.aantal || 0) - (r.aantal || 0)) > 1e-6) verschillen.push({ soort: 'aantal', tekst: `${o.weergave}: aantal ${String(o.aantal).replace('.', ',')} in het ERP, ${String(r.aantal).replace('.', ',')} op de factuur` });
-    if (r.prijs_per_eenheid != null && (o.prijs_per_eenheid == null || Math.abs(o.prijs_per_eenheid - r.prijs_per_eenheid) > 0.005)) verschillen.push({ soort: 'prijs', tekst: `${o.weergave}: prijs ${bedrag(o.prijs_per_eenheid)} in het ERP, ${bedrag(r.prijs_per_eenheid)} op de factuur` });
+    if (r.prijs_per_eenheid != null && (o.prijs_per_eenheid == null || Math.abs(o.prijs_per_eenheid - r.prijs_per_eenheid) > 0.0051 + 0.002 * Math.abs(r.prijs_per_eenheid))) verschillen.push({ soort: 'prijs', tekst: `${o.weergave}: prijs ${bedrag(o.prijs_per_eenheid)} in het ERP, ${bedrag(r.prijs_per_eenheid)} op de factuur` });
   }
   for (const o of vrij) verschillen.push({ soort: 'ontbreekt', tekst: `Enkel in het ERP: ${o.weergave} (niet op de factuur)` });
   if (datum && a.datum !== datum) verschillen.push({ soort: 'datum', tekst: `Datum ${a.datum.split('-').reverse().join('/')} in het ERP, ${datum.split('-').reverse().join('/')} op de factuur` });
