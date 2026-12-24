@@ -242,6 +242,21 @@ export function verwerkKorting(regels, totaal) {
   return uit.op_artikels || uit.op_totaal ? uit : null;
 }
 
+// 24-12: betaling op de factuur ("Bancontact -111,50", "Reeds betaald", "Amount paid", voorschot)
+const BETALING = /\b(bancontact|betaald|betaling|reeds|voorschot|payment|paid|creditcard|credit card|visa|mastercard|maestro|paypal|ideal|overschrijving|ontvangen bedrag|saldo)\b/i;
+export function verwerkBetaling(regels, totaal) {
+  const bedrag = r => (r.prijs_per_eenheid ?? 0) * r.aantal;
+  // enkel NEGATIEVE bedragen: een betaling verlaagt het saldo ("Bancontact payments" bij Mollie is een kost, positief)
+  const betalingen = regels.filter(r => r.soort === 'kost' && r.prijs_per_eenheid != null && bedrag(r) < 0 && BETALING.test(r.omschrijving || '') && !/korting|discount/i.test(r.omschrijving || ''));
+  for (const r of betalingen) regels.splice(regels.indexOf(r), 1);
+  const som = rond(regels.reduce((t, r) => t + bedrag(r), 0));
+  const betaald = rond(betalingen.reduce((t, r) => t + Math.abs(bedrag(r)), 0));
+  // saldo gelezen i.p.v. het factuurtotaal: totaal = som − betaald (bv. 0 = 111,50 − 111,50), of 0 zonder betaalregel
+  if (totaal !== null && som > 0.01 && (Math.abs(totaal - (som - betaald)) <= 0.02 && betaald > 0 || Math.abs(totaal) < 0.005))
+    return { totaal: som, betaald: betaald || som };
+  return betalingen.length ? { totaal: totaal ?? som, betaald } : null;
+}
+
 export function koppel(db, g) {
   const lev = zoekLeverancier(db, g?.leverancier);
   let gRegels = voegGesplitsteRegelsSamen(Array.isArray(g?.regels) ? g.regels : []);
@@ -319,7 +334,11 @@ export function koppel(db, g) {
   });
 
   // 24-12: categorie per regel; nieuwe categorie als niets past (voorstel van Gemini)
-  const totaal = Number.isFinite(Number(g?.totaal_incl_btw)) && g?.totaal_incl_btw !== null ? rond(Number(g.totaal_incl_btw)) : null;
+  let totaal = Number.isFinite(Number(g?.totaal_incl_btw)) && g?.totaal_incl_btw !== null ? rond(Number(g.totaal_incl_btw)) : null;
+  // 24-12: al betaald (Bancontact, voorschot, "reeds betaald"): een betaling is geen kost → weg;
+  // het totaal is het factuurbedrag, niet het saldo dat nog te betalen is (vaak € 0)
+  const alBetaald = verwerkBetaling(regels, totaal);
+  if (alBetaald) totaal = alBetaald.totaal;
   // 24-12: korting op een artikel → in die prijs; op het totaal → aparte (negatieve) regel
   const korting = verwerkKorting(regels, totaal);
   const nieuweCategorieen = deelVoorstelIn(db, regels, { leverancierId: lev?.id ?? null, leverancierNaam: tekst(g?.leverancier?.naam), gemini: Array.isArray(g?.regels) ? g.regels : [] });
@@ -379,7 +398,7 @@ export function koppel(db, g) {
     documentsoort, bestelnummer,
     // factuur bij een openstaande bestelling (nog zonder factuurnummer)
     bestelling: documentsoort !== 'bestelbon' && bestelling && !bestelling.extern_factuurnummer ? bestelling : null,
-    regels, nieuwe_categorieen: nieuweCategorieen, btw, munt: munt || null, korting, creditnota,
+    regels, nieuwe_categorieen: nieuweCategorieen, btw, munt: munt || null, korting, creditnota, al_betaald: alBetaald,
   };
 }
 

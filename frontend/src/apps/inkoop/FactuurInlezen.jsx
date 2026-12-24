@@ -202,6 +202,7 @@ export default function FactuurInlezen() {
         btw: v.btw || null,   // 24-12: { bijgerekend: [21] | null, geen_btw }
         korting: v.korting || null,   // 24-12: { bedrag, pct, omschrijving, verdeeld_over }
         creditnota: !!v.creditnota,
+        al_betaald: v.al_betaald || null,
         munt: v.munt || null, eur: '', // 24-12: { munt, koers, koersdatum, origineel_totaal } bij een factuur in vreemde munt
         // 24-12: enkel standaard overnemen als er regels herkend zijn; alles herkend → wat enkel in het ERP staat, standaard weg (dubbels)
         overnemen: v.vergelijking ? !v.vergelijking.klopt && v.vergelijking.herkend !== 0 : false,
@@ -422,6 +423,9 @@ export default function FactuurInlezen() {
             )}
             {f.korting?.op_artikels > 0 && (
               <div className="catvoorstel"><span><b>Korting op {f.korting.op_artikels} artikel{f.korting.op_artikels === 1 ? '' : 's'}:</b> verrekend in de prijs van dat artikel (zie "incl. korting" bij de regel).</span></div>
+            )}
+            {f.al_betaald && (
+              <div className="catvoorstel"><span><b>Al betaald</b> ({euro(f.al_betaald.betaald)}): het totaal is het factuurbedrag, niet het saldo dat nog te betalen was. De betaling zelf is geen regel; die volg je op in je bankrekening of Accountable.</span></div>
             )}
             {f.creditnota && (
               <div className="catvoorstel" style={{ background: 'var(--warn-bg)' }}><span><b>Creditnota</b> (geld terug): alle bedragen staan negatief, als kostregels. Een teruggestuurd artikel pas je in de voorraad aan met de telling.</span></div>

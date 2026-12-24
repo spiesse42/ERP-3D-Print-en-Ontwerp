@@ -42,7 +42,7 @@ Geef terug:
 - factuurnummer: het factuurnummer (NIET het ordernummer). Leeg bij een bestelbon.
 - bestelnummer: het bestel-/ordernummer van de webshop (Bestelnummer, Ordernummer, Order number, Order #), anders leeg
 - datum: factuurdatum (bij een bestelbon: de besteldatum) als JJJJ-MM-DD. Europese datums zijn DAG/MAAND/JAAR (21/09/2026 = 2026-09-21; "21 sep 2026" = 2026-09-21).
-- totaal_incl_btw: het totaal dat betaald werd/moet worden, incl. btw
+- totaal_incl_btw: het factuurtotaal incl. btw, VÓÓR aftrek van wat al betaald is (Bancontact, voorschot, "reeds betaald"); dus niet het saldo "nog te betalen" (dat is vaak € 0). Een betaling is geen regel.
 - munt: de ISO-code van de munt van de bedragen op het document (EUR, USD, GBP, …); $ = USD
 - totaal_excl_btw en btw_bedrag: zoals op het document (btw_bedrag 0 als er geen btw aangerekend wordt)
 - btw_vermeld: true als er btw op het document staat (een btw-bedrag of -percentage > 0); false bij 0%, "btw verlegd", vrijgesteld of geen btw

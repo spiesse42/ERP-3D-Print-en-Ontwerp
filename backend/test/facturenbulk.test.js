@@ -406,3 +406,18 @@ test('F16. dagelijkse Gemini-limiet: wachten tot de reset (± 9 u), telt niet al
   const { volgendeDagReset } = await import('../routes/inlezen.js');
   assert.equal(j.status, 'wacht'); assert.equal(j.pogingen, 0); assert.equal(j.volgende_poging, volgendeDagReset());
 });
+
+test('F17. al betaald: saldo € 0 gelezen → totaal = factuurbedrag; betaalregel weg; "Bancontact payments" (kost) blijft', async () => {
+  const g = { documentsoort: 'factuur', leverancier: { naam: 'Ondernemingsloket F17' }, factuurnummer: 'FA-17', datum: '2026-08-13', totaal_incl_btw: 0, btw_vermeld: false, regels: [
+    { soort: 'kost', omschrijving: 'Inschrijving KBO natuurlijke persoon', aantal: 1, prijs_per_eenheid: 111.5, btw_pct: 0 },
+    { soort: 'kost', omschrijving: 'BTW - Inschrijving (gratis)', aantal: 1, prijs_per_eenheid: 0, btw_pct: 0 }] };
+  let r = await lees(g);
+  assert.equal(r.voorstel.totaal_factuur, 111.5); assert.equal(r.voorstel.klopt, true); assert.deepEqual(r.voorstel.al_betaald, { totaal: 111.5, betaald: 111.5 });
+  // met de betaling als regel
+  r = await lees({ ...g, factuurnummer: 'FA-17b', regels: [...g.regels, { soort: 'kost', omschrijving: 'Bancontact', aantal: 1, prijs_per_eenheid: -111.5 }] });
+  assert.equal(r.voorstel.regels.length, 2); assert.equal(r.voorstel.totaal_factuur, 111.5); assert.equal(r.voorstel.klopt, true);
+  // transactiekost "Bancontact payments" (positief) is een kost en blijft
+  r = await lees({ documentsoort: 'factuur', leverancier: { naam: 'Betaaldienst F17' }, factuurnummer: 'M-17', datum: '2026-09-30', totaal_incl_btw: 0.78,
+    regels: [{ soort: 'kost', omschrijving: 'Bancontact payments', aantal: 2, prijs_per_eenheid: 0.39 }] });
+  assert.equal(r.voorstel.regels.length, 1); assert.equal(r.voorstel.al_betaald, null); assert.equal(r.voorstel.klopt, true);
+});
