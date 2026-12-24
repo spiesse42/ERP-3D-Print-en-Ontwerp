@@ -203,29 +203,43 @@ function vreemdeMunt(g) {
   return { munt: m, koers: k?.koers ?? null, koersdatum: k?.koersdatum ?? null, origineel_totaal: Number.isFinite(Number(g.totaal_incl_btw)) ? Number(g.totaal_incl_btw) : null };
 }
 
-// 24-12: korting. Een kortingsregel (negatief bedrag, of "korting/discount/
-// rabatt/coupon/voucher/promo") wordt verdeeld over de andere regels met een
-// prijs, in verhouding tot hun bedrag — verzending deelt niet mee. Zo is de
-// kostprijs per rol/stuk wat je echt betaalde. Werkt ook als Gemini het
-// kortingsbedrag positief gaf (dan klopt het totaal enkel als het eraf gaat).
+// 24-12: korting (zoals David het wil):
+// - korting op een ARTIKEL (een kortingsregel net onder een product, bv. bij
+//   Action "↳ Discount (Value)"): in de prijs van dat artikel verrekend; de
+//   regel onthoudt hoeveel korting erin zit (korting_regel)
+// - korting op het TOTAAL (bv. "10% korting" onderaan, een kortingscode):
+//   een aparte kostregel met een negatief bedrag; krijgt later de categorie
+//   van de producten waarop ze slaat (bv. Filament)
+// Een kortingsregel = negatief bedrag, of "korting/discount/rabatt/coupon/…"
+// met een positief bedrag terwijl het totaal enkel klopt als het eraf gaat.
 const KORTING = /\b(korting|discount|rabatt|rabat|coupon|kortingscode|voucher|promo(?:tie|tion)?s?|reduction|réduction|actie)\b/i;
-export function verdeelKorting(regels, totaal) {
+const OP_TOTAAL = /%|coupon|code|voucher|bestelling|order|totaal|winkel(?:mand|wagen)|cart|subtotal/i;
+export function verwerkKorting(regels, totaal) {
   const bedrag = r => (r.prijs_per_eenheid ?? 0) * r.aantal;
   const som = regels.reduce((t, r) => t + bedrag(r), 0);
   const isKorting = r => r.soort === 'kost' && r.prijs_per_eenheid != null && (bedrag(r) < 0
     || (KORTING.test(r.omschrijving || '') && bedrag(r) > 0 && totaal != null && Math.abs(som - 2 * bedrag(r) - totaal) <= 0.05));
-  const kort = regels.filter(isKorting);
-  if (!kort.length) return null;
-  const totaalKorting = kort.reduce((t, r) => t - Math.abs(bedrag(r)), 0);
-  for (const r of kort) regels.splice(regels.indexOf(r), 1);
   const verzending = r => r.soort === 'kost' && raadKostSoort(r.omschrijving) === 'verzending';
-  let over = regels.filter(r => r.prijs_per_eenheid > 0 && !verzending(r));
-  if (!over.length) over = regels.filter(r => r.prijs_per_eenheid > 0);
-  const basis = over.reduce((t, r) => t + bedrag(r), 0);
-  if (!(basis > 0) || basis + totaalKorting < 0) { regels.push(...kort); return null; }   // kan niet verdelen: laten staan
-  const factor = (basis + totaalKorting) / basis;
-  for (const r of over) { r.prijs_voor_korting = r.prijs_per_eenheid; r.prijs_per_eenheid = rond(r.prijs_per_eenheid * factor); }
-  return { bedrag: rond(totaalKorting), pct: rond((1 - factor) * 100), omschrijving: kort.map(r => r.omschrijving).join(', '), verdeeld_over: over.length };
+  const isProduct = r => r && !isKorting(r) && !verzending(r) && r.prijs_per_eenheid > 0;
+  const uit = { op_artikels: 0, op_totaal: null };
+  for (let i = 0; i < regels.length; i++) {
+    const r = regels[i];
+    if (!isKorting(r)) continue;
+    const k = -Math.abs(bedrag(r));
+    const vorige = regels[i - 1];
+    // net onder een product en niet duidelijk een korting op de bestelling → op dat artikel
+    if (isProduct(vorige) && !OP_TOTAAL.test(r.omschrijving || '') && bedrag(vorige) + k >= 0) {
+      vorige.korting_regel = rond((vorige.korting_regel || 0) + k);
+      vorige.prijs_voor_korting = vorige.prijs_voor_korting ?? vorige.prijs_per_eenheid;
+      vorige.prijs_per_eenheid = rond((bedrag(vorige) + k) / vorige.aantal);
+      regels.splice(i, 1); i -= 1; uit.op_artikels += 1;
+      continue;
+    }
+    // op het totaal: aparte regel met een negatief bedrag (aantal 1)
+    r.prijs_per_eenheid = rond(k); r.aantal = 1; r.korting = true;
+    uit.op_totaal = { bedrag: rond((uit.op_totaal?.bedrag || 0) + k), omschrijving: [uit.op_totaal?.omschrijving, r.omschrijving].filter(Boolean).join(', ') };
+  }
+  return uit.op_artikels || uit.op_totaal ? uit : null;
 }
 
 export function koppel(db, g) {
@@ -246,7 +260,8 @@ export function koppel(db, g) {
     // 24-12: regeltotaal € 0 terwijl er een prijs gelezen werd (bv. "0 × $40 = $0" gelezen als 1 × 40) → 0
     const tot = r.regeltotaal !== null && r.regeltotaal !== undefined && r.regeltotaal !== '' ? Number(r.regeltotaal) : null;
     if (prijs && tot === 0) prijs = 0;
-    const basis = { nr: i + 1, omschrijving: tekst(r.omschrijving) || '', productcode: tekst(r.productcode), aantal, prijs_per_eenheid: prijs };
+    const basis = { nr: i + 1, omschrijving: tekst(r.omschrijving) || '', productcode: tekst(r.productcode), aantal, prijs_per_eenheid: prijs,
+      ...(Number(r.korting_regel) ? { korting_regel: rond(Number(r.korting_regel)) } : {}) };   // 24-12: korting die al in de prijs zit
     // 24-12: opnieuw gekoppeld uit een eerder voorstel: hetzelfde artikel (als het nog bestaat)
     if (r._artikel_id && db.prepare('SELECT 1 FROM artikelen WHERE id = ? AND gearchiveerd = 0').get(r._artikel_id))
       return { ...basis, status: 'herkend', soort: 'artikel', artikel_id: r._artikel_id, artikel: artikelInfo(db, r._artikel_id), via: 'eerder' };
@@ -292,9 +307,13 @@ export function koppel(db, g) {
 
   // 24-12: categorie per regel; nieuwe categorie als niets past (voorstel van Gemini)
   const totaal = Number.isFinite(Number(g?.totaal_incl_btw)) && g?.totaal_incl_btw !== null ? rond(Number(g.totaal_incl_btw)) : null;
-  // 24-12: korting als aparte regel → verdeeld over de producten (de kostprijs per stuk klopt dan)
-  const korting = verdeelKorting(regels, totaal);
+  // 24-12: korting op een artikel → in die prijs; op het totaal → aparte (negatieve) regel
+  const korting = verwerkKorting(regels, totaal);
   const nieuweCategorieen = deelVoorstelIn(db, regels, { leverancierId: lev?.id ?? null, leverancierNaam: tekst(g?.leverancier?.naam), gemini: Array.isArray(g?.regels) ? g.regels : [] });
+  for (const r of regels.filter(x => x.korting)) {
+    const grootste = regels.filter(x => !x.korting && x.prijs_per_eenheid > 0 && x.categorie_id).sort((a, b) => b.prijs_per_eenheid * b.aantal - a.prijs_per_eenheid * a.aantal)[0];
+    if (grootste) { r.categorie_id = grootste.categorie_id; r.categorie_via = 'korting'; r.nieuwe_categorie = null; }
+  }
   // 24-12: prijzen excl. btw gelezen → btw bijrekenen (als het totaal dan klopt); geen btw op de factuur → melding
   const btw = verrekenBtw(regels, Array.isArray(g?.regels) ? g.regels : [], g, totaal);
   const som = rond(regels.reduce((s, r) => s + (r.prijs_per_eenheid ?? 0) * r.aantal, 0));
@@ -405,6 +424,13 @@ function zoekBestelling(db, lev, bestelnummer) {
 }
 
 // ── Bevestigen ────────────────────────────────────────────────────────────
+// kostregel: ook negatief (korting op het totaal)
+function getalMetMin(w, label) {
+  const n = optioneelGetal(w);
+  if (n === null) return null;
+  if (Number.isNaN(n)) throw new DomeinFout(`${label} moet een getal zijn`);
+  return rond(n);
+}
 function getal(w, label, { verplicht = false, positief = false } = {}) {
   const n = optioneelGetal(w);
   if (n === null) { if (verplicht) throw new DomeinFout(`${label} is verplicht`); return null; }
@@ -514,7 +540,7 @@ export function bevestig(db, invoer, bron = 'ocr') {
   const koppelId = !bestelbon && invoer.aankoop_id ? Number(invoer.aankoop_id) : null;
   const regels = lijst.map((r, i) => {
     const aantal = getal(r.aantal, `Regel ${i + 1}: aantal`, { verplicht: true, positief: true });
-    const prijs = getal(r.prijs_per_eenheid, `Regel ${i + 1}: prijs`);
+    const prijs = r.soort === 'kost' ? getalMetMin(r.prijs_per_eenheid, `Regel ${i + 1}: prijs`) : getal(r.prijs_per_eenheid, `Regel ${i + 1}: prijs`);
     if (r.soort === 'kost') {
       const oms = tekst(r.omschrijving);
       if (!oms) throw new DomeinFout(`Regel ${i + 1}: vul een omschrijving in`);

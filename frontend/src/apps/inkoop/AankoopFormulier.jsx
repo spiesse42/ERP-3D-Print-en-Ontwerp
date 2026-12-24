@@ -67,7 +67,7 @@ export default function AankoopFormulier() {
     if (k === 'soort') Object.assign(n, { artikel_id: '', plaatshouder_materiaal_id: '', plaatshouder_kleur_id: '' });
     return n;
   }) }));
-  const totaal = form.regels.reduce((t, r) => { const a = uitInvoer(r.aantal), p = uitInvoer(r.prijs_per_eenheid); return t + (a > 0 && p >= 0 ? a * p : 0); }, 0);
+  const totaal = form.regels.reduce((t, r) => { const a = uitInvoer(r.aantal), p = uitInvoer(r.prijs_per_eenheid); return t + (a > 0 && p !== null && !Number.isNaN(p) && (p >= 0 || r.soort === 'kost') ? a * p : 0); }, 0);
 
   const body = () => ({
     ...form.kop,
@@ -241,7 +241,7 @@ export default function AankoopFormulier() {
                               </td>
                               <td className="r"><input className="inp num" aria-label="Aantal" inputMode="decimal" style={{ width: 70 }} disabled={alleenLezen} value={r.aantal} onChange={e => zetRegel(i, 'aantal')(e.target.value)} />{art && <div className="sub">{art.eenheid}</div>}</td>
                               <td className="r"><input className="inp num" aria-label="Prijs per eenheid" inputMode="decimal" style={{ width: 80 }} disabled={vast} value={r.prijs_per_eenheid} onChange={e => zetRegel(i, 'prijs_per_eenheid')(e.target.value)} /></td>
-                              <td className="r num">{a > 0 && p >= 0 && p !== null ? euro(a * p) : <span className="sub">—</span>}</td>
+                              <td className="r num">{a > 0 && p !== null && !Number.isNaN(p) && (p >= 0 || r.soort === 'kost') ? euro(a * p) : <span className="sub">—</span>}</td>
                               {!nieuw && <td className="r num">{oud?.ontvangbaar ? `${aantal(oud.ontvangen)} / ${aantal(oud.aantal)}` : <span className="sub">—</span>}</td>}
                               <td>{!vast && <button type="button" className="btn ghost" aria-label="Regel weghalen" onClick={() => setForm(f => ({ ...f, regels: f.regels.filter((_, j) => j !== i) }))}><Icoon naam="kruis" maat={14} /></button>}
                                 {/* 29-09: al ontvangen, maar nog niets van gebruikt (bv. een dubbele regel) → mag weg, voorraad gaat terug */}

@@ -290,7 +290,7 @@ test('F11. factuur in dollar: omgerekend aan de ECB-koers (bewaard), regeltotaal
   vervangKoersFetch(null);
 });
 
-test('F12. korting als aparte regel → verdeeld over de producten (niet over verzending); € 0 verzending is geen verschil; overnemen zet de echte prijzen', async () => {
+test('F12. korting op het totaal → aparte negatieve regel (categorie van de producten); korting onder een artikel → in die prijs; € 0 verzending is geen verschil', async () => {
   const db = getDb();
   const lev = ok(await vraag('POST', '/leveranciers', { naam: 'Winkel F12' }), 201).id;
   const a1 = ok(await vraag('POST', '/voorraad/artikelen', { type: 'artikel', naam: 'Rol F12 A', wordt_gekocht: true }), 201).id;
@@ -299,24 +299,33 @@ test('F12. korting als aparte regel → verdeeld over de producten (niet over ve
     { soort: 'artikel', artikel_id: a1, aantal: 1, prijs_per_eenheid: 20 }, { soort: 'artikel', artikel_id: a2, aantal: 2, prijs_per_eenheid: 15 }] }), 201);
   ok(await vraag('POST', `/inkoop/aankopen/${ak.id}/bestellen`, {}));
   db.prepare('UPDATE aankopen SET zonder_voorraad = 1 WHERE id = ?').run(ak.id);
+  db.prepare("INSERT INTO artikel_leveranciers (artikel_id, leverancier_id, omschrijving) VALUES (?, ?, 'Rol F12 A'), (?, ?, 'Rol F12 B')").run(a1, lev, a2, lev);
+  db.prepare("UPDATE aankoop_regels SET categorie_id = (SELECT id FROM aankoop_categorieen WHERE sleutel = 'onderdelen'), categorie_zelf = 1 WHERE aankoop_id = ?").run(ak.id);
   const g = { documentsoort: 'factuur', leverancier: { naam: 'Winkel F12' }, factuurnummer: 'K-12', datum: '2026-08-26', totaal_incl_btw: 49.95, regels: [
     { soort: 'artikel', omschrijving: 'Rol F12 A', aantal: 1, prijs_per_eenheid: 20 }, { soort: 'artikel', omschrijving: 'Rol F12 B', aantal: 2, prijs_per_eenheid: 15 },
-    { soort: 'kost', omschrijving: 'Verzendkosten', aantal: 1, prijs_per_eenheid: 4.95 },
-    { soort: 'kost', omschrijving: '10% korting', aantal: 1, prijs_per_eenheid: -5 }, { soort: 'kost', omschrijving: 'Verpakking en verzending', aantal: 1, prijs_per_eenheid: 0 }] };
-  db.prepare("INSERT INTO artikel_leveranciers (artikel_id, leverancier_id, omschrijving) VALUES (?, ?, 'Rol F12 A'), (?, ?, 'Rol F12 B')").run(a1, lev, a2, lev);
+    { soort: 'kost', omschrijving: '10% korting', aantal: 1, prijs_per_eenheid: -5 }, { soort: 'kost', omschrijving: 'Verzendkosten', aantal: 1, prijs_per_eenheid: 4.95 },
+    { soort: 'kost', omschrijving: 'Verpakking en verzending', aantal: 1, prijs_per_eenheid: 0 }] };
   const r = await lees(g);
   const v = r.voorstel;
-  assert.deepEqual(v.korting, { bedrag: -5, pct: 10, omschrijving: '10% korting', verdeeld_over: 2 });
-  assert.deepEqual(v.regels.filter(x => x.artikel_id).map(x => x.prijs_per_eenheid), [18, 13.5]);
-  assert.equal(v.regels.find(x => x.omschrijving === 'Verzendkosten').prijs_per_eenheid, 4.95, 'verzending deelt niet in de korting');
+  assert.deepEqual(v.korting, { op_artikels: 0, op_totaal: { bedrag: -5, omschrijving: '10% korting' } });
+  assert.deepEqual(v.regels.filter(x => x.artikel_id).map(x => x.prijs_per_eenheid), [20, 15], 'artikels houden hun prijs');
+  const k = v.regels.find(x => x.korting);
+  assert.deepEqual([k.prijs_per_eenheid, k.aantal, k.categorie_id], [-5, 1, db.prepare("SELECT id FROM aankoop_categorieen WHERE sleutel = 'onderdelen'").get().id]);
   assert.equal(v.klopt, true);
   // ook als Gemini het kortingsbedrag positief gaf
   const r2 = await lees({ ...g, factuurnummer: 'K-12b', regels: g.regels.map(x => (x.omschrijving === '10% korting' ? { ...x, prijs_per_eenheid: 5 } : x)) });
-  assert.equal(r2.voorstel.korting?.bedrag, -5); assert.equal(r2.voorstel.klopt, true);
-  // overnemen in de bestaande aankoop (verzending en korting stonden er niet in)
-  assert.ok(!v.vergelijking.verschillen.some(x => /€ 0/.test(x.tekst) || /korting/.test(x.tekst)), JSON.stringify(v.vergelijking.verschillen));
+  assert.equal(r2.voorstel.korting?.op_totaal?.bedrag, -5); assert.equal(r2.voorstel.klopt, true);
+  // overnemen: de korting komt erbij als aparte regel, € 0 niet
+  assert.ok(!v.vergelijking.verschillen.some(x => /€ 0,00\)/.test(x.tekst)), JSON.stringify(v.vergelijking.verschillen));
   ok(await vraag('POST', `/inkoop/inlezen/${r.token}/bevestig`, alsBody(v, { aankoop_id: ak.id, overnemen: true, zonder_voorraad: true })), 201);
   const na = ok(await vraag('GET', `/inkoop/aankopen/${ak.id}`));
-  assert.deepEqual(na.regels.map(x => [x.weergave, x.prijs_per_eenheid]), [['Rol F12 A', 18], ['Rol F12 B', 13.5], ['Verzendkosten', 4.95]]);
+  assert.deepEqual(na.regels.map(x => [x.weergave, x.prijs_per_eenheid]), [['Rol F12 A', 20], ['Rol F12 B', 15], ['10% korting', -5], ['Verzendkosten', 4.95]]);
   assert.equal(na.totaal, 49.95);
+  // korting net onder een artikel (zonder %/code) → in de prijs van dat artikel
+  const r3 = await lees({ ...g, factuurnummer: 'K-12c', totaal_incl_btw: 40.95, regels: [
+    { soort: 'artikel', omschrijving: 'Rol F12 A', aantal: 1, prijs_per_eenheid: 20 }, { soort: 'kost', omschrijving: '↳ Discount (Value)', aantal: 1, prijs_per_eenheid: -4 },
+    { soort: 'artikel', omschrijving: 'Rol F12 B', aantal: 2, prijs_per_eenheid: 10 }, { soort: 'kost', omschrijving: 'Verzendkosten', aantal: 1, prijs_per_eenheid: 4.95 }] });
+  const a = r3.voorstel.regels.find(x => x.artikel_id === a1);
+  assert.deepEqual([a.prijs_per_eenheid, a.korting_regel, r3.voorstel.regels.length], [16, -4, 3]);
+  assert.equal(r3.voorstel.korting.op_artikels, 1); assert.equal(r3.voorstel.korting.op_totaal, null); assert.equal(r3.voorstel.klopt, true);
 });
