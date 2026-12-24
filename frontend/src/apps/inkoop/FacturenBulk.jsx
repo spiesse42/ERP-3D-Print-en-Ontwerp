@@ -149,6 +149,7 @@ export default function FacturenBulk() {
                             {s.klopt === false && <div className="sub">regels ≠ totaal</div>}
                             {s.dubbel_van && <div className="sub">zelfde factuur als {s.dubbel_van}</div>}
                             {s.geen_btw && <div className="sub" style={{ color: 'var(--warn)' }}>geen btw op de factuur</div>}
+                            {s.munt && <div className="sub" style={{ color: 'var(--warn)' }}>in {s.munt}: nakijken (omrekenen naar EUR)</div>}
                             {s.btw_bijgerekend && <div className="sub">btw bijgerekend ({s.btw_bijgerekend.join('/')}%)</div>}
                             {s.nieuwe_categorieen?.length > 0 && <div className="sub">nieuwe categorie voorgesteld: <b>{s.nieuwe_categorieen.join(', ')}</b></div>}
                             {s.niet_ingedeeld > 0 && !s.nieuwe_categorieen?.length && <div className="sub">{s.niet_ingedeeld} regel{s.niet_ingedeeld === 1 ? '' : 's'} zonder categorie</div>}

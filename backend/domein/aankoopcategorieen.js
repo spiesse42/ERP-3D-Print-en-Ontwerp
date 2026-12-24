@@ -19,7 +19,7 @@ import { weergaveNaam } from './artikelen.js';
 export const TELT_ALS = { voorraad: 'Voorraad', kost: 'Kost', investering: 'Investering', prive: 'Privé' };
 
 export const STANDAARD_CATEGORIEEN = [
-  { sleutel: 'filament', naam: 'Filament', telt_als: 'voorraad', trefwoorden: 'filament, pla, petg, abs, asa, tpu, pla+, 1.75mm, 1,75 mm, spool' },
+  { sleutel: 'filament', naam: 'Filament', telt_als: 'voorraad', trefwoorden: 'filament, pla, petg, abs, asa, tpu, pla+, 1.75mm, 1.75 mm, spool' },
   { sleutel: 'onderdelen', naam: 'Onderdelen voor producten', telt_als: 'voorraad', trefwoorden: 'sleutelring, magneet, magneten, oogschroef, kettinkje, theelicht, batterijlamp, puck verlichting, led strip' },
   { sleutel: 'verpakking', naam: 'Verpakking', telt_als: 'voorraad', trefwoorden: 'verpakking, verpakkingstape, rajapost, doos, dozen, bubbelfolie, bubbel, luchtkussen, opvulchips, draagtas, envelop, zakjes, kraft, fostplus' },
   { sleutel: 'printeronderdelen', naam: 'Printeronderdelen & onderhoud', telt_als: 'kost', trefwoorden: 'pei, nozzle, hotend, extruder, bouwplaat, build plate, polyimide, kapton, ptfe, lampes led, smeermiddel, vervangonderdeel' },
@@ -39,7 +39,8 @@ export const STANDAARD_CATEGORIEEN = [
 
 export const normOms = t => String(t ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   .replace(/[^a-z0-9+&]+/g, ' ').trim().slice(0, 120);
-const woorden = t => String(t || '').split(',').map(x => normOms(x)).filter(Boolean);
+// trefwoorden van minstens 2 tekens en niet enkel cijfers (een los "1" zou overal passen)
+const woorden = t => String(t || '').split(',').map(x => normOms(x)).filter(x => x.length >= 2 && !/^[\d ]+$/.test(x));
 // trefwoord als heel woord (of woordgroep) in de omschrijving
 // of (vanaf 4 letters) als einde van een samengesteld woord: alleslijm → lijm, secondelijm → lijm
 const bevat = (tekst, w) => (` ${tekst} `).includes(` ${w} `) || (w.length >= 6 && tekst.includes(w))
@@ -77,7 +78,7 @@ export function rader(db) {
   const levNaam = db.prepare('SELECT naam FROM leveranciers WHERE id = ?');
   const levCats = db.prepare(`SELECT r.categorie_id, COUNT(*) n FROM aankoop_regels r JOIN aankopen a ON a.id = r.aankoop_id
     WHERE a.leverancier_id = ? AND r.categorie_id IS NOT NULL GROUP BY r.categorie_id ORDER BY n DESC`);
-  return ({ omschrijving, artikel_id = null, plaatshouder_materiaal_id = null, leverancier_id = null }) => {
+  return ({ omschrijving, artikel_id = null, plaatshouder_materiaal_id = null, leverancier_id = null, leverancier_naam = null }) => {
     const k = normOms(omschrijving);
     if (k && kennis[k] && actief.has(kennis[k])) return { id: kennis[k], via: 'geleerd' };
     if (plaatshouder_materiaal_id && filament) return { id: filament, via: 'filament' };
@@ -90,12 +91,12 @@ export function rader(db) {
     const best = zoek(k);
     if (best) return { id: best.id, via: 'trefwoord' };
     if (artikel_id && onderdelen) return { id: onderdelen, via: 'artikel' };
-    if (leverancier_id) {
-      // trefwoorden in de naam van de leverancier (bpost, Netlify, Meshy, Patreon, Mollie, …)
-      const ln = levNaam.get(leverancier_id)?.naam;
+    if (leverancier_id || leverancier_naam) {
+      // trefwoorden in de naam van de leverancier (bpost, Netlify, Meshy, Patreon, Mollie, …); ook een nieuwe leverancier (naam van de factuur)
+      const ln = (leverancier_id && levNaam.get(leverancier_id)?.naam) || leverancier_naam;
       const viaNaam = ln && zoek(normOms(ln));
-      if (viaNaam) return { id: viaNaam.id, via: 'leverancier' };
-      const l = levCats.all(leverancier_id);
+      if (viaNaam) return { id: viaNaam.id, via: 'leveranciernaam' };   // sterker dan het voorstel van Gemini
+      const l = leverancier_id ? levCats.all(leverancier_id) : [];
       const tot = l.reduce((t, x) => t + x.n, 0);
       if (l[0] && tot >= 2 && l[0].n / tot >= 0.8 && actief.has(l[0].categorie_id)) return { id: l[0].categorie_id, via: 'leverancier' };
     }
@@ -223,7 +224,7 @@ export function leesRegelsVoorNazicht(db, { jaar = null } = {}) {
 // ── bij het inlezen van een factuur ─────────────────────────────────────
 // Per voorgestelde regel: categorie (geraden) en, als niets past en Gemini
 // een naam voorstelt die nog niet bestaat, `nieuwe_categorie` (voorstel).
-export function deelVoorstelIn(db, regels, { leverancierId = null, gemini = [] } = {}) {
+export function deelVoorstelIn(db, regels, { leverancierId = null, leverancierNaam = null, gemini = [] } = {}) {
   const raad = rader(db);
   const perNaam = new Map(db.prepare('SELECT id, naam, gearchiveerd FROM aankoop_categorieen').all().map(c => [c.naam.toLowerCase(), c]));
   const filament = sleutelId(db, 'filament');
@@ -231,7 +232,7 @@ export function deelVoorstelIn(db, regels, { leverancierId = null, gemini = [] }
   regels.forEach((r, i) => {
     const g = String(gemini[i]?.categorie ?? '').trim();
     let v = r.soort === 'nieuw_filament' ? { id: filament, via: 'filament' }
-      : raad({ omschrijving: r.omschrijving, artikel_id: r.artikel_id || null, leverancier_id: leverancierId });
+      : raad({ omschrijving: r.omschrijving, artikel_id: r.artikel_id || null, leverancier_id: leverancierId, leverancier_naam: leverancierNaam });
     const bestaand = g ? perNaam.get(g.toLowerCase()) : null;
     if (bestaand && !bestaand.gearchiveerd && (!v.id || v.via === 'leverancier')) v = { id: bestaand.id, via: 'gemini' };
     r.categorie_id = v.id ?? null;

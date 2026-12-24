@@ -37,6 +37,52 @@ function KeuzeOfNieuw({ label, opties, id, naam, onWijzig }) {
   );
 }
 
+// 24-12: factuur in vreemde munt (bv. USD). Het ERP rekent met EUR: omgerekend
+// aan de ECB-koers van de factuurdatum; het echt afgeschreven bedrag (bankafschrift)
+// kan je invullen, dan worden alle prijzen in verhouding aangepast.
+const MUNTEN = ['USD', 'GBP', 'CHF', 'CNY', 'PLN', 'SEK', 'DKK'];
+function schaal(x, factor) {
+  return { ...x, totaal: x.totaal == null ? x.totaal : Math.round(x.totaal * factor * 100) / 100,
+    regels: x.regels.map(r => { const p = uitInvoer(r.prijs_per_eenheid); return p === null || Number.isNaN(p) ? r : { ...r, prijs_per_eenheid: naarInvoer(Math.round(p * factor * 1e4) / 1e4) }; }) };
+}
+function MuntBalk({ f, setF, melding }) {
+  const [kies, setKies] = useState(false);
+  const m = f.munt;
+  async function zetMunt(code) {
+    try {
+      const k = await api.get(`/inkoop/inlezen/koers?munt=${code}&datum=${f.datum || ''}`);
+      setF(x => ({ ...schaal(x, k.koers), munt: { munt: code, koers: k.koers, koersdatum: k.koersdatum, origineel_totaal: x.totaal }, eur: '' }));
+      setKies(false);
+    } catch (e) { melding(e.message, 'fout'); setF(x => ({ ...x, munt: { munt: code, koers: null, koersdatum: null, origineel_totaal: x.totaal } })); setKies(false); }
+  }
+  function eurToepassen() {
+    const eur = uitInvoer(f.eur);
+    if (!(eur > 0) || !(f.totaal > 0)) { melding('Vul het bedrag in EUR in.', 'fout'); return; }
+    setF(x => ({ ...schaal(x, eur / x.totaal), totaal: eur, munt: { ...x.munt, eur_zelf: eur }, eur: '' }));
+  }
+  if (!m) return (
+    <div style={{ margin: '0 0 8px' }}>
+      {!kies ? <button type="button" className="btn ghost klein" onClick={() => setKies(true)}>Bedragen in een andere munt (bv. dollar)?</button> : (
+        <span className="catkeuze-nieuw"><span className="sub">De bedragen op deze factuur zijn in</span>
+          {MUNTEN.map(c => <button key={c} type="button" className="btn klein" onClick={() => zetMunt(c)}>{c}</button>)}
+          <button type="button" className="btn ghost klein" onClick={() => setKies(false)}>Annuleer</button></span>
+      )}
+    </div>
+  );
+  const nl = n => Number(n).toLocaleString('nl-BE', { maximumFractionDigits: 4 });
+  return (
+    <div className="catvoorstel" style={{ background: m.koers || m.eur_zelf ? 'var(--info-bg)' : 'var(--warn-bg)' }}>
+      <span><b>Factuur in {m.munt}</b>{m.origineel_totaal != null ? ` (${m.munt} ${nl(m.origineel_totaal)})` : ''}: {m.eur_zelf ? <>omgerekend met het bedrag dat je invulde: <b>{euro(m.eur_zelf)}</b>.</>
+        : m.koers ? <>omgerekend aan de ECB-koers{m.koersdatum ? ` van ${m.koersdatum.split('-').reverse().join('/')}` : ''} (1 {m.munt} = {nl(m.koers)} EUR) → <b>{euro(f.totaal)}</b>.</>
+        : <>de wisselkoers kon niet opgehaald worden; de bedragen staan nog in {m.munt}. Vul het bedrag in EUR in.</>}</span>
+      <span className="catkeuze-nieuw">
+        <input className="inp num" style={{ width: 110 }} inputMode="decimal" placeholder="€ afgeschreven" aria-label="Werkelijk afgeschreven bedrag in EUR" value={f.eur} onChange={e => setF(x => ({ ...x, eur: e.target.value }))} />
+        <button type="button" className="btn klein" onClick={eurToepassen} title="Het bedrag van je bankafschrift; alle prijzen worden in verhouding aangepast">Bedrag in EUR toepassen</button>
+      </span>
+    </div>
+  );
+}
+
 // 23-12: factuur die al (of mogelijk al) in het ERP staat: verschillen tonen en kiezen
 function Vergelijking({ titel, v, f, setF, doel = null }) {
   const keuze = f.overnemen ? 'overnemen' : f.toch_dubbel ? 'nieuw' : 'niets';
@@ -154,6 +200,7 @@ export default function FactuurInlezen() {
         zonder_voorraad: uitWachtrij && v.documentsoort !== 'bestelbon', wachtrij_id: r.wachtrij_id || null,
         vergelijking: v.vergelijking || null, mogelijk_dubbel: v.mogelijk_dubbel || null,
         btw: v.btw || null,   // 24-12: { bijgerekend: [21] | null, geen_btw }
+        munt: v.munt || null, eur: '', // 24-12: { munt, koers, koersdatum, origineel_totaal } bij een factuur in vreemde munt
         // 24-12: enkel standaard overnemen als er regels herkend zijn; alles herkend → wat enkel in het ERP staat, standaard weg (dubbels)
         overnemen: v.vergelijking ? !v.vergelijking.klopt && v.vergelijking.herkend !== 0 : false,
         verwijder_ontbrekend: !!v.vergelijking && v.vergelijking.herkend > 0 && v.vergelijking.herkend === v.vergelijking.factuurregels && !v.vergelijking.ontbrekend?.some(o => o.ontvangen > 0),
@@ -368,13 +415,15 @@ export default function FactuurInlezen() {
             {f.btw?.geen_btw && (
               <div className="catvoorstel" style={{ background: 'var(--warn-bg)' }}><span><b>Geen btw op deze factuur</b> (0%, btw verlegd, vrijgesteld of buitenland). De prijzen zijn zonder btw overgenomen. Klopt dat niet, kijk dan de prijzen na.</span></div>
             )}
-            {!f.btw?.bijgerekend && !f.btw?.geen_btw && f.totaal != null && (() => {   // manueel: prijzen excl. btw → +21%
+            <MuntBalk f={f} setF={setF} melding={melding} />
+            {!f.btw?.bijgerekend && !f.btw?.geen_btw && f.totaal != null && (() => {   // regels ≠ totaal; +21% enkel voorstellen als het dan klopt
               const som = f.regels.reduce((t, r) => { const a = uitInvoer(r.aantal), p = uitInvoer(r.prijs_per_eenheid); return t + (a > 0 && p >= 0 && p !== null ? a * p : 0); }, 0);
               if (Math.abs(som - f.totaal) <= 0.05) return null;
+              const metBtw = Math.abs(som * 1.21 - f.totaal) <= 0.05 + 0.005 * f.regels.length;
               return (
                 <div className="catvoorstel" style={{ background: 'var(--warn-bg)' }}>
-                  <span>De regels ({euro(Math.round(som * 100) / 100)}) kloppen niet met het totaal ({euro(f.totaal)}). Staan de prijzen excl. btw op de factuur?</span>
-                  <button type="button" className="btn klein" onClick={() => setF(x => ({ ...x, btw: { bijgerekend: [21], geen_btw: false }, regels: x.regels.map(r => { const p = uitInvoer(r.prijs_per_eenheid); return p === null || Number.isNaN(p) ? r : { ...r, prijs_per_eenheid: naarInvoer(Math.round(p * 1.21 * 1e4) / 1e4) }; }) }))}>+21% btw bijrekenen</button>
+                  <span>De regels ({euro(Math.round(som * 100) / 100)}) kloppen niet met het totaal ({euro(f.totaal)}). {metBtw ? 'De prijzen staan wellicht excl. btw op de factuur.' : 'Kijk aantallen en prijzen na (bv. een regel met aantal 0, een korting of een ontbrekende regel).'}</span>
+                  {metBtw && <button type="button" className="btn klein" onClick={() => setF(x => ({ ...x, btw: { bijgerekend: [21], geen_btw: false }, regels: x.regels.map(r => { const p = uitInvoer(r.prijs_per_eenheid); return p === null || Number.isNaN(p) ? r : { ...r, prijs_per_eenheid: naarInvoer(Math.round(p * 1.21 * 1e4) / 1e4) }; }) }))}>+21% btw bijrekenen</button>}
                 </div>
               );
             })()}
