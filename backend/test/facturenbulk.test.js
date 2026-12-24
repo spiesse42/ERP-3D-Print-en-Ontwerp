@@ -391,3 +391,18 @@ test('F15. zelfde factuurnummer en totaal onder twee leveranciersnamen → dubbe
   const lijst = ok(await vraag('GET', '/inkoop/inlezen/wachtrij')).lijst.sort((x, y) => x.id - y.id);
   assert.deepEqual(lijst.map(j => j.uitkomst), ['nieuw', 'dubbel_wachtrij']);
 });
+
+test('F16. dagelijkse Gemini-limiet: wachten tot de reset (± 9 u), telt niet als poging, niet "niet gelukt"', async () => {
+  const { vertaalFout } = await import('../integraties/gemini.js');
+  const dag = vertaalFout(429, '{"error":{"details":[{"violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]},{"retryDelay":"43s"}]}}');
+  assert.equal(dag.limiet, 'dag'); assert.match(dag.message, /dagelijkse gratis limiet/);
+  assert.equal(vertaalFout(429, '"quotaId":"GenerateRequestsPerMinutePerProjectPerModel-FreeTier","retryDelay":"34s"').wachtSeconden, 34);
+  const db = getDb();
+  db.prepare(`UPDATE inlees_wachtrij SET status = 'afgehandeld'`).run();
+  vervangLezer(async () => { throw dag; });
+  const fd = new FormData(); fd.append('bestanden', new Blob(['%PDF-1.4 dag'], { type: 'application/pdf' }), 'dag.pdf');
+  await fetch(`${basis}/inkoop/inlezen/wachtrij`, { method: 'POST', body: fd }); await wachtrijKlaar();
+  const j = db.prepare(`SELECT * FROM inlees_wachtrij WHERE bestandsnaam = 'dag.pdf'`).get();
+  const { volgendeDagReset } = await import('../routes/inlezen.js');
+  assert.equal(j.status, 'wacht'); assert.equal(j.pogingen, 0); assert.equal(j.volgende_poging, volgendeDagReset());
+});

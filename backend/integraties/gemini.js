@@ -125,7 +125,7 @@ export const WACHTTIJDEN = [2000, 5000, 10000];
 const TIJDELIJK = new Set([429, 500, 502, 503, 504]);
 
 export class GeminiFout extends Error {
-  constructor(boodschap, { status = null, tijdelijk = false, timeout = false } = {}) { super(boodschap); this.status = status; this.tijdelijk = tijdelijk; this.timeout = timeout; }
+  constructor(boodschap, { status = null, tijdelijk = false, timeout = false, limiet = null, wachtSeconden = null } = {}) { super(boodschap); this.status = status; this.tijdelijk = tijdelijk; this.timeout = timeout; this.limiet = limiet; this.wachtSeconden = wachtSeconden; }
 }
 
 // 23-11: sneller en vollediger lezen
@@ -147,7 +147,11 @@ export function vertaalFout(status, tekst = '', model = GEMINI_MODEL()) {
     return new GeminiFout('Gemini is even overbelast (fout bij Google, niet in het ERP). Probeer het over een paar minuten opnieuw.', { status, tijdelijk: true });
   }
   if (status === 429) {
-    return new GeminiFout('Gemini weigert tijdelijk: te veel vragen of je gratis limiet is bereikt. Probeer het later opnieuw.', { status, tijdelijk: true });
+    // 24-12: welke limiet? Google zegt het in de foutmelding (quotaId …PerDay… of …PerMinute…, retryDelay "34s")
+    const wacht = Number((t.match(/"retryDelay"\s*:\s*"(\d+)(?:\.\d+)?s"/) || [])[1]) || null;
+    if (/PerDay/i.test(t)) return new GeminiFout('Gemini: je dagelijkse gratis limiet is bereikt. Morgen (vanaf ± 9 u) kan het weer; de wachtrij gaat dan vanzelf verder.', { status, tijdelijk: true, limiet: 'dag', wachtSeconden: wacht });
+    if (/PerMinute/i.test(t)) return new GeminiFout('Gemini: even te veel vragen per minuut. Over een minuut gaat het verder.', { status, tijdelijk: true, limiet: 'minuut', wachtSeconden: wacht });
+    return new GeminiFout('Gemini weigert tijdelijk: te veel vragen of je gratis limiet is bereikt. Probeer het later opnieuw.', { status, tijdelijk: true, wachtSeconden: wacht });
   }
   if (/API_KEY_INVALID|API key not valid/i.test(t) || status === 401) {
     return new GeminiFout('De Gemini-sleutel is ongeldig. Kijk GEMINI_API_KEY na in de add-on-configuratie.', { status });
