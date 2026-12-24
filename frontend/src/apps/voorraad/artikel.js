@@ -16,7 +16,7 @@ export function naarFormulier(a, type = 'artikel') {
       type, wordt_gekocht: type !== 'dienst', wordt_verkocht: type === 'dienst', zelf_geprint: false,
       categorie_id: '', naam: '', filament_type_id: '', kleur_id: '', rol_g: '', eenheid: type === 'filament' ? 'rollen' : 'stuks',
       verkoopprijs: '', inkoopprijs: '', marge_pct: '', productieprijs: '', vaste_prijs: false,
-      min_voorraad: '', max_voorraad: '', locatie: '', notities: '', leveranciers: [],
+      min_voorraad: '', max_voorraad: '', locatie: '', notities: '', boekhouding: '', leveranciers: [],
     };
   }
   const s = v => (v == null ? '' : String(v));
@@ -27,7 +27,7 @@ export function naarFormulier(a, type = 'artikel') {
     verkoopprijs: naarInvoer(a.verkoopprijs), inkoopprijs: naarInvoer(a.inkoopprijs), marge_pct: naarInvoer(a.marge_pct),
     productieprijs: naarInvoer(a.productieprijs), vaste_prijs: !!a.vaste_prijs,
     min_voorraad: naarInvoer(a.min_voorraad), max_voorraad: naarInvoer(a.max_voorraad),
-    locatie: a.locatie || '', notities: a.notities || '',
+    locatie: a.locatie || '', notities: a.notities || '', boekhouding: a.boekhouding || '',
     leveranciers: (a.leveranciers || []).map(l => ({
       leverancier_id: s(l.leverancier_id), productcode: l.productcode || '', omschrijving: l.omschrijving || '',
       laatste_prijs: naarInvoer(l.laatste_prijs), levertijd_dagen: s(l.levertijd_dagen), voorkeur: !!l.voorkeur,

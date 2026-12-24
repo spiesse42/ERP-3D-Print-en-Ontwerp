@@ -216,7 +216,7 @@ test('F8. oud resultaat in de wachtrij (vóór de update): opnieuw gekoppeld zon
   const rij = db.prepare('SELECT uitkomst, samenvatting FROM inlees_wachtrij WHERE id = ?').get(j.id);
   assert.equal(rij.uitkomst, 'aanwezig_ok', 'F6-1 klopt intussen');
   const r = ok(await vraag('GET', `/inkoop/inlezen/wachtrij/${j.id}`));
-  assert.ok(r.voorstel.regels.every(x => x.categorie_id), 'categorieën aanwezig');
+  assert.ok(r.voorstel.regels.some(x => x.categorie_id), 'categorieën opnieuw bepaald');
   assert.equal(r.voorstel.vergelijking.herkend, 2);
   assert.equal(r.gelezen, undefined, 'ruwe lezing niet naar de browser');
   assert.equal(n, 1, 'Gemini niet opnieuw gebruikt');

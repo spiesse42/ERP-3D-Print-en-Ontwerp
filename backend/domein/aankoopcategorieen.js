@@ -73,13 +73,14 @@ export function rader(db) {
   const actief = new Set(cats.map(c => c.id));
   const kennis = geleerd(db);
   const filament = sleutelId(db, 'filament'), onderdelen = sleutelId(db, 'onderdelen');
-  const artikelType = db.prepare('SELECT type FROM artikelen WHERE id = ?');
+  const artikelType = db.prepare('SELECT type, naam FROM artikelen WHERE id = ?');
   const artikelCat = db.prepare(`SELECT categorie_id, COUNT(*) n FROM aankoop_regels WHERE artikel_id = ? AND categorie_id IS NOT NULL GROUP BY categorie_id ORDER BY n DESC LIMIT 1`);
   const levNaam = db.prepare('SELECT naam FROM leveranciers WHERE id = ?');
   const levCats = db.prepare(`SELECT r.categorie_id, COUNT(*) n FROM aankoop_regels r JOIN aankopen a ON a.id = r.aankoop_id
     WHERE a.leverancier_id = ? AND r.categorie_id IS NOT NULL GROUP BY r.categorie_id ORDER BY n DESC`);
   return ({ omschrijving, artikel_id = null, plaatshouder_materiaal_id = null, leverancier_id = null, leverancier_naam = null }) => {
-    const k = normOms(omschrijving);
+    // 24-12: een artikelregel heeft vaak geen eigen omschrijving → de naam van het artikel
+    const k = normOms(omschrijving || (artikel_id ? artikelType.get(artikel_id)?.naam : ''));
     if (k && kennis[k] && actief.has(kennis[k])) return { id: kennis[k], via: 'geleerd' };
     if (plaatshouder_materiaal_id && filament) return { id: filament, via: 'filament' };
     if (artikel_id) {

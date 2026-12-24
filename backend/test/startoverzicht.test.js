@@ -67,3 +67,19 @@ test('S2. inventaris: artikel gekocht in een kost-categorie (gereedschap) staat 
   const alles = ok(await vraag('GET', `/voorraad/voorraadlijst?datum=${vandaag}&uitgesloten=`));
   assert.ok(alles.regels.find(r => r.artikel_id === bout).meegeteld, 'zelf aangevinkt → wel mee');
 });
+
+test('S3. per artikel kiezen: grondstof of inventaris wint van de aankoopcategorie', async () => {
+  const db = getDb();
+  const bout = db.prepare("SELECT id FROM artikelen WHERE naam = 'Soldeerbout S'").get().id;
+  const ring = db.prepare("SELECT id FROM artikelen WHERE naam = 'Sleutelring S'").get().id;
+  const zet = async (id, boekhouding) => { const a = ok(await vraag('GET', `/voorraad/artikelen/${id}`)); ok(await vraag('PUT', `/voorraad/artikelen/${id}`, { ...a, boekhouding })); };
+  let a = ok(await vraag('GET', `/voorraad/artikelen/${bout}`));
+  assert.deepEqual(a.boekhouding_auto, { soort: 'inventaris', post: 'Gereedschap & werkmateriaal' }); assert.equal(a.boekhouding, null);
+  await zet(bout, 'grondstof'); await zet(ring, 'inventaris');
+  const vandaag = new Date().toISOString().slice(0, 10);
+  const l = ok(await vraag('GET', `/voorraad/voorraadlijst?datum=${vandaag}`));
+  assert.equal(l.regels.find(r => r.artikel_id === bout).meegeteld, true, 'grondstof: op de lijst');
+  assert.equal(l.regels.find(r => r.artikel_id === ring).meegeteld, false, 'inventaris: niet op de lijst');
+  await zet(bout, null);
+  a = ok(await vraag('GET', `/voorraad/artikelen/${bout}`)); assert.equal(a.boekhouding, null, 'terug naar automatisch');
+});

@@ -122,6 +122,11 @@ export function leesArtikel(db, id) {
   a.in_gebruik = db.prepare(`SELECT (SELECT COUNT(*) FROM voorraad_mutaties WHERE artikel_id = ?)
     + (SELECT COUNT(*) FROM aankoop_regels WHERE artikel_id = ?) n`).get(id, id).n > 0;
   a.mutaties = db.prepare('SELECT COUNT(*) n FROM voorraad_mutaties WHERE artikel_id = ?').get(id).n;
+  // 24-12: hoe het automatisch zou tellen voor de voorraadlijst (aankoopcategorie waarin het meestal gekocht werd)
+  const ap = db.prepare(`SELECT c.naam, c.telt_als, COUNT(*) n FROM aankoop_regels r JOIN aankoop_categorieen c ON c.id = r.categorie_id
+    WHERE r.artikel_id = ? GROUP BY c.id ORDER BY n DESC LIMIT 1`).get(id);
+  a.boekhouding_auto = a.type === 'filament' ? { soort: 'grondstof', post: 'Filament' }
+    : ap ? { soort: ap.telt_als === 'voorraad' ? 'grondstof' : 'inventaris', post: ap.naam } : { soort: 'grondstof', post: null };
   return a;
 }
 
@@ -168,6 +173,8 @@ export function leesArtikelInvoer(body) {
     min_voorraad: null, max_voorraad: null,
     locatie: tekst(body.locatie),
     notities: tekst(body.notities),
+    // 24-12: voorraadlijst — leeg = automatisch (aankoopcategorie), of grondstof / inventaris
+    boekhouding: ['grondstof', 'inventaris'].includes(body.boekhouding) ? body.boekhouding : null,
   };
   if (Number.isNaN(a.categorie_id)) throw new DomeinFout('Ongeldige categorie');
 
@@ -232,7 +239,7 @@ export function leesLeveranciersInvoer(lijst) {
 // gebruikt door het artikelformulier en door de factuurherkenning (3c).
 export const KOLOMMEN = ['type', 'wordt_gekocht', 'wordt_verkocht', 'zelf_geprint', 'categorie_id', 'naam', 'filament_type_id',
   'kleur_id', 'rol_g', 'eenheid', 'verkoopprijs', 'inkoopprijs', 'marge_pct', 'productieprijs', 'vaste_prijs',
-  'min_voorraad', 'max_voorraad', 'locatie', 'notities'];
+  'min_voorraad', 'max_voorraad', 'locatie', 'notities', 'boekhouding'];
 // rolgewicht gelijk aan dat van de prijsgroep → leeg (geen apart artikel)
 export function normaliseerRol(db, a) {
   if (a.type !== 'filament' || a.rol_g == null) return a;
