@@ -36,7 +36,13 @@ function InboekKeuze({ j, s, doe }) {
 }
 
 // UTC-tijd uit de databank → lokaal uur
-const uur = t => new Date(`${String(t).replace(' ', 'T')}Z`).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit' });
+const uur = t => {
+  const d = new Date(`${String(t).replace(' ', 'T')}Z`);
+  const u = d.toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit' });
+  const dag = x => x.toDateString();
+  const morgen = new Date(Date.now() + 864e5);
+  return dag(d) === dag(new Date()) ? u : dag(d) === dag(morgen) ? `morgen ${u}` : `${d.toLocaleDateString('nl-BE')} ${u}`;
+};
 
 export default function FacturenBulk() {
   const { melding, bevestig, navigeer } = useOmgeving();
