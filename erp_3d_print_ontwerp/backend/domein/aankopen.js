@@ -157,7 +157,8 @@ export function leesRegelInvoer(r, i) {
   const aantal = optioneelGetal(r.aantal);
   if (aantal === null || Number.isNaN(aantal) || aantal <= 0) throw new DomeinFout(`${n}: aantal moet groter zijn dan 0`);
   const prijs = optioneelGetal(r.prijs_per_eenheid);
-  if (Number.isNaN(prijs) || (prijs !== null && prijs < 0)) throw new DomeinFout(`${n}: prijs moet een getal ≥ 0 zijn`);
+  // 24-12: een kostregel mag negatief zijn (korting op het totaal); artikels en filament niet
+  if (Number.isNaN(prijs) || (prijs !== null && prijs < 0 && soort !== 'kost')) throw new DomeinFout(`${n}: prijs moet een getal ≥ 0 zijn${soort === 'kost' ? '' : ' (een korting zet je als aparte kostregel met een negatief bedrag)'}`);
   regel.aantal = rond(aantal);
   regel.prijs_per_eenheid = prijs;
   return regel;
