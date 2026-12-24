@@ -31,7 +31,13 @@ export function leesAccountablePreview(tekst) {
     const l = lijnen[i];
     if (/^Totaalbedrag|^Totaal BTW/i.test(l)) break;
     const m = l.match(/^(-?[\d.,]+)\s+€\s?(-?[\d.,]+)\s+(\d+)%\s+€\s?(-?[\d.,]+)$/);
-    if (!m) { if (!/^↳|^-?€\s?-?[\d.,]+$/.test(l)) blok.push(l); continue; }   // kortingsregels: zitten al in het bedrag
+    if (!m) {
+      // korting op het artikel ("↳ Discount (Value)" + "-€0.68"): zit al in het bedrag van de regel erboven; enkel onthouden
+      const km = l.match(/^-€\s?([\d.,]+)$/);
+      if (km && regels.length) { const v = regels.at(-1); v.korting_regel = r2((v.korting_regel || 0) - getal(km[1]) * (1 + (v.btw_pct || 0) / 100)); continue; }
+      if (!/^↳|^-?€\s?-?[\d.,]+$/.test(l)) blok.push(l);
+      continue;
+    }
     const aantal = getal(m[1]) || 1, pct = Number(m[3]), bedrag = getal(m[4]);
     const incl = bedrag == null ? null : r2(bedrag * (1 + pct / 100));
     regels.push({ soort: 'kost', omschrijving: (blok[0] || 'Regel').slice(0, 120), aantal, prijs_per_eenheid: incl == null ? null : Math.round(incl / aantal * 1e4) / 1e4, regeltotaal: incl, btw_pct: pct });

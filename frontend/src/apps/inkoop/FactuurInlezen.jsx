@@ -234,7 +234,7 @@ export default function FactuurInlezen() {
     return [...m.entries()];
   }, [f, groepen]);
 
-  const som = f ? f.regels.reduce((s, r) => { const a = uitInvoer(r.aantal), p = uitInvoer(r.prijs_per_eenheid); return s + (a > 0 && p >= 0 && p !== null ? a * p : 0); }, 0) : 0;
+  const som = f ? f.regels.reduce((s, r) => { const a = uitInvoer(r.aantal), p = uitInvoer(r.prijs_per_eenheid); return s + (a > 0 && p !== null && !Number.isNaN(p) && (p >= 0 || r.soort === 'kost') ? a * p : 0); }, 0) : 0;
   const klopt = f?.totaal == null ? null : Math.abs(f.totaal - som) <= 0.02;
 
   // 23-12: verschillen overnemen in de aankoop die er al is (of de "mogelijk dezelfde")
@@ -416,12 +416,15 @@ export default function FactuurInlezen() {
             {f.btw?.geen_btw && (
               <div className="catvoorstel" style={{ background: 'var(--warn-bg)' }}><span><b>Geen btw op deze factuur</b> (0%, btw verlegd, vrijgesteld of buitenland). De prijzen zijn zonder btw overgenomen. Klopt dat niet, kijk dan de prijzen na.</span></div>
             )}
-            {f.korting && (
-              <div className="catvoorstel"><span><b>Korting verrekend:</b> {f.korting.omschrijving} ({euro(f.korting.bedrag)}, {String(f.korting.pct).replace('.', ',')}%) is verdeeld over {f.korting.verdeeld_over} regel{f.korting.verdeeld_over === 1 ? '' : 's'} (niet over verzending). De prijzen hieronder zijn wat je echt betaalde, dus ook de kostprijs per stuk.</span></div>
+            {f.korting?.op_totaal && (
+              <div className="catvoorstel"><span><b>Korting op het totaal:</b> {f.korting.op_totaal.omschrijving} ({euro(f.korting.op_totaal.bedrag)}) staat als aparte regel met een negatief bedrag, in de categorie van de producten. De artikels houden hun eigen prijs.</span></div>
+            )}
+            {f.korting?.op_artikels > 0 && (
+              <div className="catvoorstel"><span><b>Korting op {f.korting.op_artikels} artikel{f.korting.op_artikels === 1 ? '' : 's'}:</b> verrekend in de prijs van dat artikel (zie "incl. korting" bij de regel).</span></div>
             )}
             <MuntBalk f={f} setF={setF} melding={melding} />
             {!f.btw?.bijgerekend && !f.btw?.geen_btw && f.totaal != null && (() => {   // regels ≠ totaal; +21% enkel voorstellen als het dan klopt
-              const som = f.regels.reduce((t, r) => { const a = uitInvoer(r.aantal), p = uitInvoer(r.prijs_per_eenheid); return t + (a > 0 && p >= 0 && p !== null ? a * p : 0); }, 0);
+              const som = f.regels.reduce((t, r) => { const a = uitInvoer(r.aantal), p = uitInvoer(r.prijs_per_eenheid); return t + (a > 0 && p !== null && !Number.isNaN(p) && (p >= 0 || r.soort === 'kost') ? a * p : 0); }, 0);
               if (Math.abs(som - f.totaal) <= 0.05) return null;
               const metBtw = Math.abs(som * 1.21 - f.totaal) <= 0.05 + 0.005 * f.regels.length;
               return (
@@ -465,6 +468,8 @@ export default function FactuurInlezen() {
                       <span className={`badge ${bk}`}>{bl}{r.via ? ` via ${r.via}` : ''}</span>
                       {r.aangevuld?.length > 0 && <span className="badge b-warn" title="Gemini liet dit leeg; het ERP haalde het uit de omschrijving. Even nakijken.">{r.aangevuld.join(' + ')} uit omschrijving</span>}
                       <span className="sub oms" title={r.omschrijving}>{r.productcode && <span className="mono">{r.productcode} · </span>}{r.omschrijving}</span>
+                      {r.korting_regel ? <span className="badge b-info" title="Korting op dit artikel: zit al in de prijs per stuk">incl. korting {euro(r.korting_regel)}</span> : null}
+                      {r.korting ? <span className="badge b-info" title="Korting op het totaal van de factuur">korting op het totaal</span> : null}
                       <AankoopCategorie klein categorieen={aankoopCats?.categorieen} waarde={r.categorie_id} nieuw={r.cat_nieuw} voorstel={r.nieuwe_categorie} label={`Categorie regel ${i + 1}`}
                         onKies={({ categorie_id, nieuw }) => zetRegel(i, { categorie_id, cat_nieuw: nieuw })} />
                       <button type="button" className="btn ghost" aria-label={`Regel ${i + 1} weglaten`} onClick={() => setF(x => ({ ...x, regels: x.regels.filter((_, j) => j !== i) }))}><Icoon naam="kruis" maat={14} /></button>
@@ -513,7 +518,7 @@ export default function FactuurInlezen() {
                         <input className="inp num" inputMode="decimal" aria-label={`Aantal regel ${i + 1}`} value={r.aantal} onChange={e => zetRegel(i, { aantal: e.target.value })} />
                         <span className="sub">×</span>
                         <input className="inp num" inputMode="decimal" aria-label={`Prijs regel ${i + 1}`} value={r.prijs_per_eenheid} placeholder={bestelbonModus ? 'volgt' : undefined} onChange={e => zetRegel(i, { prijs_per_eenheid: e.target.value })} />
-                        <span className="num sub">= {a > 0 && p >= 0 && p !== null ? euro(Math.round(a * p * 100) / 100) : '—'}</span>
+                        <span className="num sub">= {a > 0 && p !== null && !Number.isNaN(p) && (p >= 0 || r.soort === 'kost') ? euro(Math.round(a * p * 100) / 100) : '—'}</span>
                       </div>
                     </div>
                   </div>
