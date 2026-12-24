@@ -146,3 +146,25 @@ test('F5. wachtrij: tijdelijke Gemini-fout → later automatisch opnieuw, wachtr
   await fetch(`${basis}/inkoop/inlezen/wachtrij`, { method: 'POST', body: fd2 }); await wachtrijKlaar();
   assert.equal(ok(await vraag('GET', '/inkoop/inlezen/wachtrij')).lijst.find(j => j.bestandsnaam === 'r.pdf').status, 'fout');
 });
+
+test('F6. al ingelezen als artikels (met 2 dubbele regels), nu als kosten gelezen: regels herkend op naam, overnemen zet niets dubbel en haalt de dubbels weg', async () => {
+  const db = getDb();
+  const lev = ok(await vraag('POST', '/leveranciers', { naam: 'Winkel F6' }), 201).id;
+  const art = async naam => ok(await vraag('POST', '/voorraad/artikelen', { type: 'artikel', naam, wordt_gekocht: true }), 201).id;
+  const a1 = await art('lampjes set 3st'), a2 = await art('stekkerdoos 5-v + usb'), a3 = await art('lampjes set 3st (inclusief korting)');
+  const ak = ok(await vraag('POST', '/inkoop/aankopen', { leverancier_id: lev, extern_factuurnummer: 'F6-1', datum: '2026-08-18', regels: [
+    { soort: 'artikel', artikel_id: a1, aantal: 1, prijs_per_eenheid: 1.88 }, { soort: 'artikel', artikel_id: a2, aantal: 1, prijs_per_eenheid: 8.88 },
+    { soort: 'artikel', artikel_id: a3, aantal: 1, prijs_per_eenheid: 1.88 }, { soort: 'kost', omschrijving: 'stekkerdoos 5-v + usb (inclusief korting)', aantal: 1, prijs_per_eenheid: 8.88 }] }), 201);
+  ok(await vraag('POST', `/inkoop/aankopen/${ak.id}/bestellen`, {}));
+  db.prepare('UPDATE aankopen SET zonder_voorraad = 1 WHERE id = ?').run(ak.id);
+  const r = await lees({ documentsoort: 'factuur', leverancier: { naam: 'Winkel F6' }, factuurnummer: 'F6-1', datum: '2026-08-18', totaal_incl_btw: 10.76,
+    regels: [{ soort: 'kost', omschrijving: 'lampjes set 3st', aantal: 1, prijs_per_eenheid: 1.88 }, { soort: 'kost', omschrijving: 'stekkerdoos 5-v + usb', aantal: 1, prijs_per_eenheid: 8.88 }] });
+  const v = r.voorstel.vergelijking;
+  assert.equal(v.herkend, 2); assert.equal(v.factuurregels, 2); assert.equal(v.ontbrekend.length, 2);
+  assert.ok(!v.verschillen.some(x => x.soort === 'extra'), JSON.stringify(v.verschillen));
+  const uit = ok(await vraag('POST', `/inkoop/inlezen/${r.token}/bevestig`, alsBody(r.voorstel, { aankoop_id: ak.id, overnemen: true, zonder_voorraad: true, verwijder_ontbrekend: true })), 201);
+  assert.equal(uit.toegevoegd, 0); assert.equal(uit.verwijderd, 2);
+  const na = ok(await vraag('GET', `/inkoop/aankopen/${ak.id}`));
+  assert.equal(na.regels.length, 2); assert.equal(na.totaal, 10.76);
+  assert.deepEqual(na.regels.map(x => x.artikel_id), [a1, a2], 'de artikels blijven (geen kosten erbij)');
+});
