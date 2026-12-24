@@ -18,6 +18,7 @@ import { koppel, bevestig, catalogusVoorInstructie } from '../domein/factuurherk
 import { leesFactuurMetGemini, maakInstructie, GEMINI_MODEL } from '../integraties/gemini.js';
 import { isUbl, leesUbl } from '../integraties/ubl.js';
 import { pdfTekst, leesAccountablePreview } from '../integraties/pdftekst.js';
+import { vulKoersAan, haalKoers, normMunt } from '../integraties/wisselkoers.js';
 import JSZip from 'jszip';
 
 const r = Router();
@@ -65,7 +66,7 @@ async function leesBestand(db, token, { buffer, mimetype, bestandsnaam, ext }) {
     const a = leesAccountablePreview(await pdfTekst(buffer));
     if (a) return { token, bestandsnaam, mimetype, model: null, bron: 'tekst', hoofdmodel: GEMINI_MODEL(), voorstel: koppel(db, a), gelezen: a };
   }
-  const g = await leesFactuurMetGemini({ buffer, mimetype, bestandsnaam, instructie: maakInstructie(catalogusVoorInstructie(db)) });
+  const g = await vulKoersAan(db, await leesFactuurMetGemini({ buffer, mimetype, bestandsnaam, instructie: maakInstructie(catalogusVoorInstructie(db)) }));
   return { token, bestandsnaam, mimetype, model: g?._model ?? null, hoofdmodel: GEMINI_MODEL(), controle: g?._controle ?? null, voorstel: koppel(db, g), gelezen: g };
 }
 // uitkomst voor het overzicht van de wachtrij
@@ -78,9 +79,9 @@ export function uitkomstVan(v) {
 }
 // 23-12: in één klik inboeken kan als alles herkend is (geen nieuwe artikelen of filament),
 // het geen bestelbon is en de factuur nog niet in het ERP staat
-export const inboekbaar = v => v.documentsoort !== 'bestelbon' && !v.dubbel && !v.mogelijk_dubbel && !v.bestelling
+export const inboekbaar = v => v.documentsoort !== 'bestelbon' && !v.munt && !v.dubbel && !v.mogelijk_dubbel && !v.bestelling
   && (v.leverancier?.id || v.leverancier?.naam) && v.regels?.length > 0 && v.regels.every(r => r.soort === 'kost' || (r.soort === 'artikel' && r.artikel_id));
-const samenvatting = (v, bestandsnaam) => ({ bestandsnaam, inboekbaar: !!inboekbaar(v), geen_btw: !!v.btw?.geen_btw, btw_bijgerekend: v.btw?.bijgerekend || null, niet_ingedeeld: (v.regels || []).filter(r => !r.categorie_id).length, nieuwe_categorieen: v.nieuwe_categorieen || [], kosten: (v.regels || []).filter(r => r.soort === 'kost').map(r => r.kost_soort), leverancier: v.leverancier?.naam || null, factuurnummer: v.factuurnummer || null, datum: v.datum || null,
+const samenvatting = (v, bestandsnaam) => ({ bestandsnaam, inboekbaar: !!inboekbaar(v), munt: v.munt?.munt || null, geen_btw: !!v.btw?.geen_btw, btw_bijgerekend: v.btw?.bijgerekend || null, niet_ingedeeld: (v.regels || []).filter(r => !r.categorie_id).length, nieuwe_categorieen: v.nieuwe_categorieen || [], kosten: (v.regels || []).filter(r => r.soort === 'kost').map(r => r.kost_soort), leverancier: v.leverancier?.naam || null, factuurnummer: v.factuurnummer || null, datum: v.datum || null,
   totaal: v.totaal_factuur ?? null, regels: v.regels?.length || 0, klopt: v.klopt, aankoop: v.vergelijking?.aankoop?.nummer || v.mogelijk_dubbel?.nummer || v.bestelling?.nummer || null,
   verschillen: v.vergelijking?.verschillen?.length ?? v.mogelijk_dubbel?.vergelijking?.verschillen?.length ?? null, zonder_pdf: !!(v.vergelijking?.zonder_pdf) });
 
@@ -105,9 +106,9 @@ function terugVanVoorstel(db, v) {
 }
 function leesResultaat(token) { return JSON.parse(fs.readFileSync(path.join(tmpMap(), `${token}.res.json`), 'utf8')); }
 // opnieuw koppelen + uitkomst/samenvatting in de wachtrij bijwerken
-function herkoppel(db, j) {
+function herkoppel(db, j, aangevuld = null) {
   const r0 = leesResultaat(j.token);
-  const gelezen = r0.gelezen || terugVanVoorstel(db, r0.voorstel);
+  const gelezen = aangevuld || r0.gelezen || terugVanVoorstel(db, r0.voorstel);
   const nieuw = { ...r0, gelezen, voorstel: koppel(db, gelezen), versie: RES_VERSIE };
   fs.writeFileSync(path.join(tmpMap(), `${j.token}.res.json`), JSON.stringify(nieuw));
   const sam = samenvatting(nieuw.voorstel, j.bestandsnaam);
@@ -118,6 +119,11 @@ function herkoppel(db, j) {
   return nieuw;
 }
 // bij het opstarten: oudere resultaten één keer opnieuw koppelen
+async function herkoppelMetKoers(db, j) {
+  const r0 = leesResultaat(j.token);
+  const g = r0.gelezen ? await vulKoersAan(db, r0.gelezen) : null;
+  return herkoppel(db, j, g);
+}
 export function herkoppelOud(db) {
   for (const j of db.prepare(`SELECT * FROM inlees_wachtrij WHERE status = 'klaar' ORDER BY id`).all()) {
     try { if (leesResultaat(j.token).versie !== RES_VERSIE) herkoppel(db, j); } catch { /* bestand weg: blijft zoals het was */ }
@@ -265,6 +271,14 @@ r.post('/wachtrij/zip', (req, res) => {
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
 });
+// 24-12: wisselkoers naar EUR (ECB) voor een munt en datum — om een factuur in vreemde munt zelf om te rekenen
+r.get('/koers', async (req, res) => {
+  const m = normMunt(req.query.munt);
+  if (!m) return res.status(400).json({ error: 'Onbekende munt' });
+  const k = await haalKoers(getDb(), m, String(req.query.datum || ''));
+  if (!k) return res.status(502).json({ error: 'De wisselkoers kon niet opgehaald worden. Vul het bedrag in EUR zelf in (zie je bankafschrift).' });
+  res.json({ munt: m, ...k });
+});
 const leesJob = (db, id) => {
   const j = db.prepare('SELECT * FROM inlees_wachtrij WHERE id = ?').get(Number(id));
   if (!j) throw Object.assign(new DomeinFout('Niet (meer) in de wachtrij'), { status: 404 });
@@ -282,8 +296,7 @@ r.get('/wachtrij/:id', (req, res) => {
     const db = getDb(); const j = leesJob(db, req.params.id);
     if (j.status !== 'klaar') throw new DomeinFout(j.status === 'fout' ? j.fout : 'Nog niet gelezen.');
     // het voorstel opnieuw koppelen: intussen kan er een artikel, leverancier, categorie of aankoop bijgekomen zijn
-    const { gelezen: _g, ...r0 } = herkoppel(db, j);
-    res.json({ ...r0, wachtrij_id: j.id });
+    herkoppelMetKoers(db, j).then(({ gelezen: _g, ...r0 }) => res.json({ ...r0, wachtrij_id: j.id })).catch(e => fout404(res, e));
   } catch (e) { fout404(res, e); }
 });
 r.post('/wachtrij/:id/opnieuw', (req, res) => {
@@ -344,7 +357,7 @@ r.post('/', (req, res) => {
     if (geplakt) {
       if (geplakt.length > 60000) return res.status(400).json({ error: 'Die tekst is te lang (max. 60 000 tekens).' });
       let g;
-      try { g = await leesFactuurMetGemini({ tekst: geplakt, bestandsnaam: 'bestelmail.txt', instructie: maakInstructie(catalogusVoorInstructie(db)) }); }
+      try { g = await vulKoersAan(db, await leesFactuurMetGemini({ tekst: geplakt, bestandsnaam: 'bestelmail.txt', instructie: maakInstructie(catalogusVoorInstructie(db)) })); }
       catch (e) { return res.status(502).json({ error: e.message }); }
       const buf = Buffer.from(geplakt, 'utf8');
       const naam = `bestelmail${g?.bestelnummer ? `-${String(g.bestelnummer).replace(/[^\w-]/g, '').slice(0, 40)}` : ''}.txt`;
@@ -373,7 +386,9 @@ r.post('/', (req, res) => {
     }
     let gelezen;
     try {
-      gelezen = await leesFactuurMetGemini({ buffer: req.file.buffer, mimetype: req.file.mimetype, bestandsnaam, instructie: maakInstructie(catalogusVoorInstructie(db)) });
+      // 24-12: PDF-preview van Accountable → zonder Gemini; vreemde munt → koers
+      const a = /pdf/i.test(req.file.mimetype) ? leesAccountablePreview(await pdfTekst(req.file.buffer)) : null;
+      gelezen = a || await vulKoersAan(db, await leesFactuurMetGemini({ buffer: req.file.buffer, mimetype: req.file.mimetype, bestandsnaam, instructie: maakInstructie(catalogusVoorInstructie(db)) }));
     } catch (e) {
       return res.status(502).json({ error: e.message });
     }

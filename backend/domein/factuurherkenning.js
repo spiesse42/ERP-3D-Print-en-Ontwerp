@@ -195,14 +195,32 @@ export function voegGesplitsteRegelsSamen(lijst) {
   return regels;
 }
 
+// munt van de factuur: null = EUR; anders { munt, koers (of null: niet gekend), koersdatum, origineel_totaal }
+function vreemdeMunt(g) {
+  const m = String(g?.munt || '').trim().toUpperCase();
+  if (!/^[A-Z]{3}$/.test(m) || m === 'EUR') return null;
+  const k = g._koers?.munt === m ? g._koers : null;
+  return { munt: m, koers: k?.koers ?? null, koersdatum: k?.koersdatum ?? null, origineel_totaal: Number.isFinite(Number(g.totaal_incl_btw)) ? Number(g.totaal_incl_btw) : null };
+}
+
 export function koppel(db, g) {
   const lev = zoekLeverancier(db, g?.leverancier);
-  const gRegels = voegGesplitsteRegelsSamen(Array.isArray(g?.regels) ? g.regels : []);
+  let gRegels = voegGesplitsteRegelsSamen(Array.isArray(g?.regels) ? g.regels : []);
+  // 24-12: factuur in vreemde munt (bv. USD) → omrekenen naar EUR aan de ECB-koers van de factuurdatum
+  const munt = vreemdeMunt(g);
+  if (munt?.koers) {
+    const x = v => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? v : rond(Number(v) * munt.koers));
+    gRegels = gRegels.map(r => ({ ...r, prijs_per_eenheid: x(r.prijs_per_eenheid), regeltotaal: x(r.regeltotaal) }));
+    g = { ...g, totaal_incl_btw: x(g.totaal_incl_btw), btw_bedrag: x(g.btw_bedrag), totaal_excl_btw: x(g.totaal_excl_btw) };
+  }
   g = { ...g, regels: gRegels };
   const regels = vulAanUitOmschrijving(db, gRegels).map((r, i) => {
     const aantal = Number(r.aantal) > 0 ? rond(Number(r.aantal)) : 1;
-    const prijs = Number.isFinite(Number(r.prijs_per_eenheid)) && r.prijs_per_eenheid !== null ? rond(Number(r.prijs_per_eenheid))
+    let prijs = Number.isFinite(Number(r.prijs_per_eenheid)) && r.prijs_per_eenheid !== null ? rond(Number(r.prijs_per_eenheid))
       : Number.isFinite(Number(r.regeltotaal)) && r.regeltotaal !== null ? rond(Number(r.regeltotaal) / aantal) : null;
+    // 24-12: regeltotaal € 0 terwijl er een prijs gelezen werd (bv. "0 × $40 = $0" gelezen als 1 × 40) → 0
+    const tot = r.regeltotaal !== null && r.regeltotaal !== undefined && r.regeltotaal !== '' ? Number(r.regeltotaal) : null;
+    if (prijs && tot === 0) prijs = 0;
     const basis = { nr: i + 1, omschrijving: tekst(r.omschrijving) || '', productcode: tekst(r.productcode), aantal, prijs_per_eenheid: prijs };
     // 24-12: opnieuw gekoppeld uit een eerder voorstel: hetzelfde artikel (als het nog bestaat)
     if (r._artikel_id && db.prepare('SELECT 1 FROM artikelen WHERE id = ? AND gearchiveerd = 0').get(r._artikel_id))
@@ -248,7 +266,7 @@ export function koppel(db, g) {
   });
 
   // 24-12: categorie per regel; nieuwe categorie als niets past (voorstel van Gemini)
-  const nieuweCategorieen = deelVoorstelIn(db, regels, { leverancierId: lev?.id ?? null, gemini: Array.isArray(g?.regels) ? g.regels : [] });
+  const nieuweCategorieen = deelVoorstelIn(db, regels, { leverancierId: lev?.id ?? null, leverancierNaam: tekst(g?.leverancier?.naam), gemini: Array.isArray(g?.regels) ? g.regels : [] });
   const totaal = Number.isFinite(Number(g?.totaal_incl_btw)) && g?.totaal_incl_btw !== null ? rond(Number(g.totaal_incl_btw)) : null;
   // 24-12: prijzen excl. btw gelezen → btw bijrekenen (als het totaal dan klopt); geen btw op de factuur → melding
   const btw = verrekenBtw(regels, Array.isArray(g?.regels) ? g.regels : [], g, totaal);
@@ -302,7 +320,7 @@ export function koppel(db, g) {
     documentsoort, bestelnummer,
     // factuur bij een openstaande bestelling (nog zonder factuurnummer)
     bestelling: documentsoort !== 'bestelbon' && bestelling && !bestelling.extern_factuurnummer ? bestelling : null,
-    regels, nieuwe_categorieen: nieuweCategorieen, btw,
+    regels, nieuwe_categorieen: nieuweCategorieen, btw, munt: munt || null,
   };
 }
 

@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { initDb, sluitDb, getDb } from '../db/index.js';
 import { maakApp } from '../app.js';
 import { vervangLezer, GeminiFout } from '../integraties/gemini.js';
+import { vervangKoersFetch } from '../integraties/wisselkoers.js';
 import { wachtrijKlaar, startWachtrij, herkoppelOud } from '../routes/inlezen.js';
 import { AC_PRODUCTS } from './fixtures/gemini-antwoorden.js';
 
@@ -264,4 +265,27 @@ test('F10. één factuurregel in twee gelezen (code zonder prijs + prijs zonder 
   assert.equal(v.regels.length, 2, JSON.stringify(v.regels.map(x => x.omschrijving)));
   assert.deepEqual([v.regels[0].artikel_id, v.regels[0].prijs_per_eenheid, v.regels[0].productcode], [fil, 21.49, 'AZU-FM171-6021']);
   assert.equal(v.vergelijking.klopt, true, JSON.stringify(v.vergelijking.verschillen));
+});
+
+test('F11. factuur in dollar: omgerekend aan de ECB-koers (bewaard), regeltotaal wint bij tegenspraak, categorie via de leveranciersnaam, niet in één klik inboeken', async () => {
+  let vragen = 0;
+  vervangKoersFetch(async url => { vragen += 1; assert.match(url, /2026-10-12\?from=USD&to=EUR/); return new Response(JSON.stringify({ date: '2026-10-12', rates: { EUR: 0.9 } }), { status: 200 }); });
+  const g = { documentsoort: 'factuur', leverancier: { naam: 'Netlify, Inc.' }, factuurnummer: 'SAX-6', datum: '2026-10-12', munt: 'USD', totaal_incl_btw: 9,
+    regels: [{ soort: 'kost', omschrijving: 'Concurrent Builds - Tier: 1 - ∞', aantal: 1, prijs_per_eenheid: 40, regeltotaal: 0, categorie: 'Filament' },
+      { soort: 'kost', omschrijving: 'Members - Oct 12 – Nov 11, 2026', aantal: 1, prijs_per_eenheid: 9, regeltotaal: 9, categorie: 'Filament' }] };
+  const r = await lees(g);
+  const v = r.voorstel;
+  assert.deepEqual(v.munt, { munt: 'USD', koers: 0.9, koersdatum: '2026-10-12', origineel_totaal: 9 });
+  assert.deepEqual(v.regels.map(x => x.prijs_per_eenheid), [0, 8.1]);
+  assert.equal(v.totaal_factuur, 8.1); assert.equal(v.klopt, true);
+  const web = getDb().prepare("SELECT id FROM aankoop_categorieen WHERE sleutel = 'website'").get().id;
+  assert.deepEqual(v.regels.map(x => x.categorie_id), [web, web], 'Netlify → Website & domein, niet "Filament" van het reservemodel');
+  await lees({ ...g, factuurnummer: 'SAX-7' });
+  assert.equal(vragen, 1, 'koers één keer opgehaald en bewaard');
+  const k = ok(await vraag('GET', '/inkoop/inlezen/koers?munt=usd&datum=2026-10-12'));
+  assert.equal(k.koers, 0.9);
+  vervangKoersFetch(async () => { throw new Error('offline'); });
+  const r2 = await lees({ ...g, factuurnummer: 'SAX-8', datum: '2026-10-13' });
+  assert.equal(r2.voorstel.munt.koers, null); assert.equal(r2.voorstel.totaal_factuur, 9, 'niet omgerekend zonder koers');
+  vervangKoersFetch(null);
 });

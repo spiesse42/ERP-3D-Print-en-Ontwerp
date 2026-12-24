@@ -124,3 +124,10 @@ test('K6. Accountable-zip: enkel Aankopen, zelfde bestand niet twee keer, dezelf
   assert.deepEqual(lijst.map(j => j.uitkomst), ['nieuw', 'dubbel_wachtrij']);
   assert.equal(lijst[1].samenvatting.dubbel_van, '20260801_Webshop_A.pdf');
 });
+
+test('K7. een los cijfer is geen trefwoord ("Tier: 1" is geen filament); migratie 061 herstelt het trefwoord', async () => {
+  const db = getDb();
+  const a = ok(await vraag('POST', '/inkoop/aankopen', { leverancier_id: lev, regels: [{ soort: 'kost', omschrijving: 'Concurrent Builds - Tier: 1 - ∞', aantal: 1, prijs_per_eenheid: 0 }] }), 201);
+  assert.notEqual(regelsVan(a.id)[0].cat, 'Filament');
+  assert.doesNotMatch(db.prepare("SELECT trefwoorden FROM aankoop_categorieen WHERE sleutel = 'filament'").get().trefwoorden, /1,75/);
+});
