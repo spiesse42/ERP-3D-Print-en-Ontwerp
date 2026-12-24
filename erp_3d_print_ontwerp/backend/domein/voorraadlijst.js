@@ -59,8 +59,9 @@ export function berekenVoorraadlijst(db, { datum, open_pct = 50, uitgesloten = n
     const ap = a.type === 'filament' ? null : aankoopPost.get(a.id);
     const catSleutel = a.type === 'filament' ? 'filament' : ap ? `ac${ap.id}` : (a.categorie_id ?? 'geen');
     const catNaam = a.type === 'filament' ? 'Filament' : ap ? ap.naam : a.categorie_id ? paden.get(a.categorie_id) || 'Zonder categorie' : 'Zonder categorie';
-    const inventaris = !!ap && ap.telt_als !== 'voorraad';
-    if (standaardUit && inventaris) uit.add(catSleutel);
+    // zelf gekozen per artikel (Grondstof / Inventaris) wint van de aankoopcategorie
+    const inventaris = a.type !== 'filament' && (a.boekhouding ? a.boekhouding === 'inventaris' : (!!ap && ap.telt_als !== 'voorraad'));
+    if (standaardUit && inventaris && !a.boekhouding) uit.add(catSleutel);
     const p = partijen.all(grens, a.id, datum).filter(x => x.rest > 1e-9);
     const aantal = r4(p.reduce((s, x) => s + x.rest, 0));
     if (aantal <= 1e-9) continue;
@@ -73,7 +74,8 @@ export function berekenVoorraadlijst(db, { datum, open_pct = 50, uitgesloten = n
     const openN = isFil ? Math.min(Math.max(0, Math.floor(Number(open[a.id] ?? a.rollen_open ?? 0)) || 0), Math.ceil(aantal - 1e-9)) : 0;
     const vol = r4(Math.max(0, aantal - openN));
     const waarde = prijs == null ? 0 : r2(vol * prijs + openN * prijs * pct / 100);
-    const uitgeslotenCat = uit.has(catSleutel);
+    // zelf gekozen: grondstof altijd mee, inventaris nooit (los van het vinkje van de post)
+    const uitgeslotenCat = a.boekhouding === 'grondstof' ? false : a.boekhouding === 'inventaris' ? true : uit.has(catSleutel);
     regels.push({ artikel_id: a.id, omschrijving: weergaveNaam(a), type: a.type, categorie: catSleutel, categorie_naam: catNaam, inventaris, eenheid: a.eenheid,
       aantal, open: openN, vol, prijs, zonder_prijs: zonderPrijs > 1e-9 ? zonderPrijs : 0, waarde, meegeteld: !uitgeslotenCat });
     c.artikelen += 1; c.waarde = r2(c.waarde + waarde); c.meegeteld = !uitgeslotenCat;

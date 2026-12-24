@@ -27,7 +27,8 @@ export function startoverzicht(db, { datum = null, open_pct = 50 } = {}) {
   const regels = l.regels.map(r => ({ ...r, post: r.categorie === 'geen' ? 'Zonder post' : r.categorie_naam, zonder_post: r.categorie === 'geen', niet_uit_factuur: uitFactuur.get(r.artikel_id).n > 0 }));
   const posten = new Map();
   for (const r of regels) {
-    const p = posten.get(r.post) || { naam: r.post, artikelen: 0, waarde: 0, zonder_prijs: 0, inventaris: !!r.inventaris, op_lijst: r.meegeteld };
+    const p = posten.get(r.post) || { naam: r.post, artikelen: 0, waarde: 0, zonder_prijs: 0, inventaris: true, op_lijst: false };
+    p.inventaris = p.inventaris && !!r.inventaris; p.op_lijst = p.op_lijst || r.meegeteld;
     p.artikelen += 1; p.waarde = r2(p.waarde + r.waarde); if (r.prijs == null || r.zonder_prijs) p.zonder_prijs += 1;
     posten.set(r.post, p);
   }
