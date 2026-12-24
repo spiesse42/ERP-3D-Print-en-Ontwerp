@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, BASE } from '../../lib/api.js';
 import { useData } from '../../schil/useData.js';
@@ -6,6 +6,7 @@ import { useOmgeving } from '../../schil/Omgeving.jsx';
 import { ControlePaneel, Veld, Fout } from '../../schil/Weergaven.jsx';
 import Icoon from '../../schil/Icoon.jsx';
 import AankoopCategorie from '../../components/AankoopCategorie.jsx';
+import { naTeKijken } from './wachtrijVolgorde.js';
 import { euro, naarInvoer, uitInvoer } from '../../lib/formaat.js';
 
 // Factuur, bonnetje of BESTELBON inlezen (stap 3c; bestelbon 25-09):
@@ -64,7 +65,7 @@ function Vergelijking({ titel, v, f, setF, doel = null }) {
 }
 
 export default function FactuurInlezen() {
-  const { melding, zetVuil, navigeer } = useOmgeving();
+  const { melding, zetVuil, navigeer, bevestig: vraag } = useOmgeving();
   const { data: integraties } = useData('/instellingen/integraties');
   const [fase, setFase] = useState('kiezen');       // kiezen | lezen | nakijken
   const [fout, setFout] = useState(null);
@@ -114,6 +115,28 @@ export default function FactuurInlezen() {
   // 23-12: een factuur uit de wachtrij (Facturen in bulk) nakijken
   const [params] = useSearchParams();
   const wachtrijId = params.get('wachtrij');
+  // 24-12: bladeren door de wachtrij (zelfde volgorde en filter als Facturen in bulk)
+  const wFilter = params.get('filter') || null;
+  const { data: wachtrij, herlaad: herlaadWachtrij } = useData(wachtrijId ? '/inkoop/inlezen/wachtrij' : null);
+  const reeks = useMemo(() => naTeKijken(wachtrij?.lijst || [], wFilter), [wachtrij, wFilter]);
+  const pos = reeks.findIndex(j => String(j.id) === String(wachtrijId));
+  const open = j => navigeer(`/inkoop/inlezen?wachtrij=${j.id}${wFilter ? `&filter=${wFilter}` : ''}`);
+  // bladeren: enkel vragen als je in deze factuur iets aanpaste
+  const begin = useRef(null);
+  const blader = async j => {
+    if (begin.current && f && JSON.stringify(f) !== begin.current.json
+      && !await vraag({ titel: 'Wijzigingen niet verwerkt', tekst: 'Je paste iets aan in deze factuur, maar verwerkte ze nog niet. Toch naar een andere factuur gaan? Je aanpassingen gaan verloren.', bevestigLabel: 'Verder bladeren', annuleerLabel: 'Blijven' })) return;
+    zetVuil(false); open(j);
+  };
+  // na verwerken: de volgende (of de vorige als dit de laatste was); niets meer → terug naar de lijst
+  const naVerwerken = tekst => {
+    const rest = reeks.filter(j => String(j.id) !== String(wachtrijId));
+    const volgende = pos >= 0 ? (reeks[pos + 1] || reeks[pos - 1]) : rest[0];
+    if (volgende) { melding(`${tekst} Volgende factuur geopend (nog ${rest.length}).`); open(volgende); }
+    else { melding(`${tekst} Alle facturen in deze lijst zijn nagekeken.`); navigeer('/inkoop/bulk'); }
+  };
+  useEffect(() => { if (wachtrijId) herlaadWachtrij(); }, [wachtrijId, herlaadWachtrij]);
+  useEffect(() => { if (fase === 'nakijken' && f && lees && begin.current?.token !== lees.token) begin.current = { token: lees.token, json: JSON.stringify(f) }; }, [fase, f, lees]);
   useEffect(() => {
     if (!wachtrijId) return;
     setFout(null); setFase('lezen');
@@ -170,7 +193,7 @@ export default function FactuurInlezen() {
   const overneemDoel = f?.overnemen ? (f.vergelijking?.aankoop || f.mogelijk_dubbel || null) : null;
   async function afhandelen() {
     setBezig(true);
-    try { await api.post(`/inkoop/inlezen/wachtrij/${f.wachtrij_id}/afhandelen`, { pdf: true }); zetVuil(false); melding('Afgehandeld.'); navigeer('/inkoop/bulk'); }
+    try { await api.post(`/inkoop/inlezen/wachtrij/${f.wachtrij_id}/afhandelen`, { pdf: true }); zetVuil(false); naVerwerken('Afgehandeld.'); }
     catch (e) { melding(e.message, 'fout'); setBezig(false); }
   }
 
@@ -196,12 +219,12 @@ export default function FactuurInlezen() {
       };
       const ak = await api.post(`/inkoop/inlezen/${lees.token}/bevestig`, body);
       zetVuil(false);
-      melding(overneemDoel ? `Verschillen overgenomen in ${ak.nummer}: ${ak.bijgewerkt} regel${ak.bijgewerkt === 1 ? '' : 's'} bijgewerkt${ak.toegevoegd ? `, ${ak.toegevoegd} toegevoegd` : ''}${ak.verwijderd ? `, ${ak.verwijderd} verwijderd` : ''}.`
+      const tekst = (overneemDoel ? `Verschillen overgenomen in ${ak.nummer}: ${ak.bijgewerkt} regel${ak.bijgewerkt === 1 ? '' : 's'} bijgewerkt${ak.toegevoegd ? `, ${ak.toegevoegd} toegevoegd` : ''}${ak.verwijderd ? `, ${ak.verwijderd} verwijderd` : ''}.`
         : ak.gekoppeld
         ? `Factuur gekoppeld aan ${ak.nummer}: ${ak.bijgewerkt} regel${ak.bijgewerkt === 1 ? '' : 's'} bijgewerkt${ak.toegevoegd ? `, ${ak.toegevoegd} toegevoegd` : ''}.`
         : bestelbon ? `Bestelling ${ak.nummer} aangemaakt (besteld). Ontvang de rollen als ze binnen zijn; de factuur koppel je later aan deze aankoop.`
         : `Aankoop ${ak.nummer} aangemaakt${f.zonder_voorraad ? ' (zonder voorraad)' : f.meteen_ontvangen ? ' en in voorraad ontvangen' : ''}.`);
-      navigeer(f.wachtrij_id ? '/inkoop/bulk' : `/inkoop/aankopen/${ak.id}`);
+      if (f.wachtrij_id) naVerwerken(tekst); else { melding(tekst); navigeer(`/inkoop/aankopen/${ak.id}`); }
     } catch (e) { melding(e.message, 'fout'); }
     finally { setBezig(false); }
   }
@@ -256,7 +279,15 @@ export default function FactuurInlezen() {
         <div className="sheet">
           <div className="sheet-bar">
             <div className="links">
-              <button type="button" className="btn terug" onClick={() => { zetVuil(false); setFase('kiezen'); setF(null); }}><Icoon naam="pijlLinks" maat={16} /> Ander document</button>
+              {f.wachtrij_id ? <button type="button" className="btn terug" onClick={() => navigeer('/inkoop/bulk')}><Icoon naam="pijlLinks" maat={16} /> Naar de lijst</button>
+                : <button type="button" className="btn terug" onClick={() => { zetVuil(false); setFase('kiezen'); setF(null); }}><Icoon naam="pijlLinks" maat={16} /> Ander document</button>}
+              {f.wachtrij_id && reeks.length > 0 && (
+                <span className="bladeren">
+                  <button type="button" className="btn klein" aria-label="Vorige factuur" title="Vorige factuur" disabled={pos <= 0} onClick={() => blader(reeks[pos - 1])}>‹</button>
+                  <span className="num sub">{pos >= 0 ? pos + 1 : '–'} / {reeks.length}</span>
+                  <button type="button" className="btn klein" aria-label="Volgende factuur" title="Volgende factuur" disabled={pos < 0 || pos >= reeks.length - 1} onClick={() => blader(reeks[pos + 1])}>›</button>
+                </span>
+              )}
             </div>
             <div className="btns">
               {f.wachtrij_id && <button type="button" className="btn" disabled={bezig} onClick={afhandelen} title="Niets inlezen; uit de lijst Facturen in bulk halen (de PDF komt bij de aankoop als die er nog geen heeft)">{f.vergelijking?.klopt ? 'Klopt: afhandelen' : 'Afhandelen zonder inlezen'}</button>}
