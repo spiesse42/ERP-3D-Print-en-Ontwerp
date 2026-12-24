@@ -131,3 +131,9 @@ test('K7. een los cijfer is geen trefwoord ("Tier: 1" is geen filament); migrati
   assert.notEqual(regelsVan(a.id)[0].cat, 'Filament');
   assert.doesNotMatch(db.prepare("SELECT trefwoorden FROM aankoop_categorieen WHERE sleutel = 'filament'").get().trefwoorden, /1,75/);
 });
+
+test('K8. artikelregel zonder omschrijving: categorie op de naam van het artikel', async () => {
+  const a = ok(await vraag('POST', '/voorraad/artikelen', { type: 'artikel', naam: 'Ferm soldeerbout', wordt_gekocht: true }), 201).id;
+  const ak = ok(await vraag('POST', '/inkoop/aankopen', { leverancier_id: lev, regels: [{ soort: 'artikel', artikel_id: a, aantal: 1, prijs_per_eenheid: 12.95 }] }), 201);
+  assert.equal(regelsVan(ak.id)[0].cat, 'Gereedschap & werkmateriaal');
+});

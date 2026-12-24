@@ -349,6 +349,19 @@ export default function ArtikelFormulier() {
                 <KeuzeMetToevoegen id="a-cat" ariaLabel="Categorie" waarde={form.categorie_id} leegLabel="Geen categorie"
                   opties={(categorieen || []).map(c => ({ id: c.id, naam: c.pad }))} onKies={zet('categorie_id')} onNieuw={nieuweCategorie} watLabel="categorie" />
               </Veld>
+              {t === 'artikel' && form.wordt_gekocht && (() => {   // 24-12: grondstof of inventaris (voorraadlijst van de boekhouder)
+                const auto = art?.boekhouding_auto;
+                const autoTekst = auto ? `Automatisch: ${auto.soort === 'inventaris' ? 'inventaris' : 'grondstof'}${auto.post ? ` (gekocht als ${auto.post})` : ''}` : 'Automatisch (volgens de aankoopcategorie)';
+                return (
+                  <Veld label="Voorraadlijst" id="a-boek" hint="Grondstof = op de voorraadlijst van je boekhoudster. Inventaris = je houdt het bij, maar het telt niet mee (bv. gereedschap).">
+                    <select id="a-boek" className="inp" value={form.boekhouding || ''} onChange={e => zet('boekhouding')(e.target.value)}>
+                      <option value="">{autoTekst}</option>
+                      <option value="grondstof">Grondstof — op de voorraadlijst</option>
+                      <option value="inventaris">Inventaris — niet op de voorraadlijst</option>
+                    </select>
+                  </Veld>
+                );
+              })()}
               {t !== 'filament' && (
                 <Veld label="Eenheid" id="a-eenheid"><Invoer id="a-eenheid" waarde={form.eenheid} onWijzig={zet('eenheid')} placeholder="stuks, m, g, …" list="eenheden" /></Veld>
               )}
