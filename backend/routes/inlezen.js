@@ -58,15 +58,15 @@ async function leesBestand(db, token, { buffer, mimetype, bestandsnaam, ext }) {
       const m = JSON.parse(fs.readFileSync(path.join(tmpMap(), `${token}.json`), 'utf8'));
       fs.writeFileSync(path.join(tmpMap(), `${token}.json`), JSON.stringify({ ...m, bron: 'ubl' }));
     }
-    return { token, bestandsnaam, mimetype, model: null, bron: 'ubl', hoofdmodel: GEMINI_MODEL(), voorstel: koppel(db, u.gelezen) };
+    return { token, bestandsnaam, mimetype, model: null, bron: 'ubl', hoofdmodel: GEMINI_MODEL(), voorstel: koppel(db, u.gelezen), gelezen: u.gelezen };
   }
   // 24-12: PDF-preview van Accountable (vaste opmaak) → zonder Gemini
   if (ext === '.pdf' || /pdf/i.test(mimetype)) {
     const a = leesAccountablePreview(await pdfTekst(buffer));
-    if (a) return { token, bestandsnaam, mimetype, model: null, bron: 'tekst', hoofdmodel: GEMINI_MODEL(), voorstel: koppel(db, a) };
+    if (a) return { token, bestandsnaam, mimetype, model: null, bron: 'tekst', hoofdmodel: GEMINI_MODEL(), voorstel: koppel(db, a), gelezen: a };
   }
   const g = await leesFactuurMetGemini({ buffer, mimetype, bestandsnaam, instructie: maakInstructie(catalogusVoorInstructie(db)) });
-  return { token, bestandsnaam, mimetype, model: g?._model ?? null, hoofdmodel: GEMINI_MODEL(), controle: g?._controle ?? null, voorstel: koppel(db, g) };
+  return { token, bestandsnaam, mimetype, model: g?._model ?? null, hoofdmodel: GEMINI_MODEL(), controle: g?._controle ?? null, voorstel: koppel(db, g), gelezen: g };
 }
 // uitkomst voor het overzicht van de wachtrij
 export function uitkomstVan(v) {
@@ -84,6 +84,46 @@ const samenvatting = (v, bestandsnaam) => ({ bestandsnaam, inboekbaar: !!inboekb
   totaal: v.totaal_factuur ?? null, regels: v.regels?.length || 0, klopt: v.klopt, aankoop: v.vergelijking?.aankoop?.nummer || v.mogelijk_dubbel?.nummer || v.bestelling?.nummer || null,
   verschillen: v.vergelijking?.verschillen?.length ?? v.mogelijk_dubbel?.vergelijking?.verschillen?.length ?? null, zonder_pdf: !!(v.vergelijking?.zonder_pdf) });
 
+// 24-12: wat er gelezen werd, opnieuw koppelen met de huidige regels en
+// gegevens (categorieën, vergelijking, artikels die intussen bestaan) — zonder
+// Gemini. Oudere resultaten bewaarden enkel het voorstel: dat wordt terug
+// omgezet naar wat er gelezen werd (met het gekoppelde artikel als hint).
+const RES_VERSIE = 2;
+function terugVanVoorstel(db, v) {
+  const levNaam = v.leverancier?.id ? db.prepare('SELECT naam FROM leveranciers WHERE id = ?').get(v.leverancier.id)?.naam : null;
+  return {
+    documentsoort: v.documentsoort, factuurnummer: v.factuurnummer, bestelnummer: v.bestelnummer, datum: v.datum, totaal_incl_btw: v.totaal_factuur,
+    leverancier: { naam: levNaam || v.leverancier?.naam || null, btw_nummer: v.leverancier?.btw_nummer || null, website: v.leverancier?.website || null },
+    regels: (v.regels || []).map(r => {
+      const basis = { omschrijving: r.omschrijving, productcode: r.productcode, aantal: r.aantal, prijs_per_eenheid: r.prijs_per_eenheid };
+      if (r.soort === 'kost') return { ...basis, soort: 'kost', kost_soort: r.kost_soort };
+      if (r.soort === 'nieuw_filament') return { ...basis, soort: 'filament', merk: r.filament?.merk_naam, materiaal: r.filament?.materiaal_naam, kleur: r.filament?.kleur_naam, kleur_hex: r.filament?.kleur_hex };
+      if (r.soort === 'nieuw_artikel') return { ...basis, soort: 'artikel', naam_voorstel: r.nieuw_artikel?.naam };
+      return { ...basis, soort: 'artikel', _artikel_id: r.artikel_id };
+    }),
+  };
+}
+function leesResultaat(token) { return JSON.parse(fs.readFileSync(path.join(tmpMap(), `${token}.res.json`), 'utf8')); }
+// opnieuw koppelen + uitkomst/samenvatting in de wachtrij bijwerken
+function herkoppel(db, j) {
+  const r0 = leesResultaat(j.token);
+  const gelezen = r0.gelezen || terugVanVoorstel(db, r0.voorstel);
+  const nieuw = { ...r0, gelezen, voorstel: koppel(db, gelezen), versie: RES_VERSIE };
+  fs.writeFileSync(path.join(tmpMap(), `${j.token}.res.json`), JSON.stringify(nieuw));
+  const sam = samenvatting(nieuw.voorstel, j.bestandsnaam);
+  let uitkomst = uitkomstVan(nieuw.voorstel);
+  const twee = ['nieuw', 'mogelijk_dubbel'].includes(uitkomst) ? tweelingInWachtrij(db, j.id, sam) : null;
+  if (twee) { uitkomst = 'dubbel_wachtrij'; sam.dubbel_van = twee.bestandsnaam; }
+  db.prepare('UPDATE inlees_wachtrij SET uitkomst = ?, samenvatting = ? WHERE id = ?').run(uitkomst, JSON.stringify(sam), j.id);
+  return nieuw;
+}
+// bij het opstarten: oudere resultaten één keer opnieuw koppelen
+export function herkoppelOud(db) {
+  for (const j of db.prepare(`SELECT * FROM inlees_wachtrij WHERE status = 'klaar' ORDER BY id`).all()) {
+    try { if (leesResultaat(j.token).versie !== RES_VERSIE) herkoppel(db, j); } catch { /* bestand weg: blijft zoals het was */ }
+  }
+}
+
 // ── wachtrij: meerdere facturen tegelijk, één voor één gelezen ──────────
 // Tijdelijke Gemini-fouten (overbelast, limiet bereikt, time-out, geen
 // verbinding): de factuur blijft in de wachtrij en wordt later opnieuw
@@ -93,11 +133,13 @@ const samenvatting = (v, bestandsnaam) => ({ bestandsnaam, inboekbaar: !!inboekb
 export const HERHAAL_MINUTEN = [2, 5, 15, 30, 60, 60, 60, 60];
 let werker = null;
 let wekker = null;
+let herkoppeld = false;
 export function startWachtrij() {
   if (werker) return;
   if (wekker) { clearTimeout(wekker); wekker = null; }
   const db = getDb();
   db.prepare(`UPDATE inlees_wachtrij SET status = 'wacht' WHERE status = 'bezig'`).run();   // onderbroken (herstart)
+  if (!herkoppeld) { herkoppeld = true; try { herkoppelOud(db); } catch (e) { console.warn('[wachtrij] opnieuw koppelen mislukt:', e.message); } }
   // .finally loopt altijd ná de toewijzing (ook als er niets te doen is)
   werker = verwerkWachtrij(db).finally(() => { werker = null; planVolgende(db); });
 }
@@ -126,7 +168,7 @@ async function verwerkWachtrij(db) {
       if (!m) throw new Error('Het bestand is niet meer gevonden.');
       const buffer = fs.readFileSync(path.join(tmpMap(), `${job.token}${m.ext}`));
       const res = await leesBestand(db, job.token, { buffer, mimetype: m.mimetype, bestandsnaam: m.bestandsnaam, ext: m.ext });
-      fs.writeFileSync(path.join(tmpMap(), `${job.token}.res.json`), JSON.stringify(res));
+      fs.writeFileSync(path.join(tmpMap(), `${job.token}.res.json`), JSON.stringify({ ...res, versie: RES_VERSIE }));
       const sam = samenvatting(res.voorstel, job.bestandsnaam);
       let uitkomst = uitkomstVan(res.voorstel);
       // 24-12: dezelfde factuur staat al eerder in de wachtrij (bv. twee keer in de export)
@@ -239,8 +281,8 @@ r.get('/wachtrij/:id', (req, res) => {
   try {
     const db = getDb(); const j = leesJob(db, req.params.id);
     if (j.status !== 'klaar') throw new DomeinFout(j.status === 'fout' ? j.fout : 'Nog niet gelezen.');
-    const r0 = JSON.parse(fs.readFileSync(path.join(tmpMap(), `${j.token}.res.json`), 'utf8'));
-    // het voorstel opnieuw koppelen: intussen kan er een artikel, leverancier of aankoop bijgekomen zijn
+    // het voorstel opnieuw koppelen: intussen kan er een artikel, leverancier, categorie of aankoop bijgekomen zijn
+    const { gelezen: _g, ...r0 } = herkoppel(db, j);
     res.json({ ...r0, wachtrij_id: j.id });
   } catch (e) { fout404(res, e); }
 });
@@ -274,8 +316,7 @@ r.post('/wachtrij/:id/inboeken', (req, res) => {
   try {
     const db = getDb(); const j = leesJob(db, req.params.id);
     if (j.status !== 'klaar') throw new DomeinFout('Nog niet gelezen.');
-    const r0 = JSON.parse(fs.readFileSync(path.join(tmpMap(), `${j.token}.res.json`), 'utf8'));
-    const v = r0.voorstel;
+    const v = herkoppel(db, j).voorstel;
     if (!inboekbaar(v)) throw new DomeinFout('Deze factuur vraagt een keuze (nieuw artikel of filament, al aanwezig, bestelling…): open "Nakijken".');
     const body = { leverancier: v.leverancier.id ? { id: v.leverancier.id } : v.leverancier, factuurnummer: v.factuurnummer, bestelnummer: v.bestelnummer, datum: v.datum,
       documentsoort: 'factuur', zonder_voorraad: !req.body?.voorraad, meteen_ontvangen: !!req.body?.voorraad,

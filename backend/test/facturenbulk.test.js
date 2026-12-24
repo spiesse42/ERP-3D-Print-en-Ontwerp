@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { initDb, sluitDb, getDb } from '../db/index.js';
 import { maakApp } from '../app.js';
 import { vervangLezer, GeminiFout } from '../integraties/gemini.js';
-import { wachtrijKlaar, startWachtrij } from '../routes/inlezen.js';
+import { wachtrijKlaar, startWachtrij, herkoppelOud } from '../routes/inlezen.js';
 import { AC_PRODUCTS } from './fixtures/gemini-antwoorden.js';
 
 let server, basis;
@@ -190,4 +190,33 @@ test('F7. zelfde factuur: wat ooit als artikel gekoppeld werd blijft artikel (la
   ok(await vraag('POST', '/inkoop/categorieen/regels', { regel_ids: [r1], categorie_id: db.prepare("SELECT id FROM aankoop_categorieen WHERE sleutel = 'gereedschap'").get().id }));
   const na = ok(await vraag('GET', '/financien/overzicht?jaar=2026')).totaal;
   assert.equal(Math.round((na.kosten - voor.kosten) * 100) / 100, 6.96); assert.equal(Math.round((voor.materiaal - na.materiaal) * 100) / 100, 6.96);
+});
+
+test('F8. oud resultaat in de wachtrij (vóór de update): opnieuw gekoppeld zonder Gemini — categorieën en de veilige vergelijking', async () => {
+  const db = getDb();
+  db.prepare(`UPDATE inlees_wachtrij SET status = 'afgehandeld'`).run();
+  let n = 0;
+  vervangLezer(async () => { n += 1; return { documentsoort: 'factuur', leverancier: { naam: 'Winkel F6' }, factuurnummer: 'F6-1', datum: '2026-08-18', totaal_incl_btw: 10.76,
+    regels: [{ soort: 'kost', omschrijving: 'lampjes set 3st', aantal: 1, prijs_per_eenheid: 1.88 }, { soort: 'kost', omschrijving: 'stekkerdoos 5-v + usb', aantal: 1, prijs_per_eenheid: 8.88 }] }; });
+  const fd = new FormData(); fd.append('bestanden', new Blob(['%PDF-1.4 oud'], { type: 'application/pdf' }), 'oud.pdf');
+  await fetch(`${basis}/inkoop/inlezen/wachtrij`, { method: 'POST', body: fd }); await wachtrijKlaar();
+  const j = db.prepare(`SELECT * FROM inlees_wachtrij WHERE bestandsnaam = 'oud.pdf'`).get();
+  // zoals een resultaat van vóór de update: geen "gelezen", geen versie, geen categorieën, oude vergelijking
+  const { bijlagenMap } = await import('../db/index.js');
+  const fs = await import('node:fs'); const path = await import('node:path');
+  const f = path.join(bijlagenMap(), 'tmp', `${j.token}.res.json`);
+  const oud = JSON.parse(fs.readFileSync(f, 'utf8'));
+  delete oud.gelezen; delete oud.versie;
+  oud.voorstel.regels.forEach(r => { delete r.categorie_id; });
+  delete oud.voorstel.vergelijking.herkend; delete oud.voorstel.vergelijking.ontbrekend;
+  fs.writeFileSync(f, JSON.stringify(oud));
+  db.prepare(`UPDATE inlees_wachtrij SET uitkomst = 'nieuw', samenvatting = '{}' WHERE id = ?`).run(j.id);
+  herkoppelOud(db);
+  const rij = db.prepare('SELECT uitkomst, samenvatting FROM inlees_wachtrij WHERE id = ?').get(j.id);
+  assert.equal(rij.uitkomst, 'aanwezig_ok', 'F6-1 klopt intussen');
+  const r = ok(await vraag('GET', `/inkoop/inlezen/wachtrij/${j.id}`));
+  assert.ok(r.voorstel.regels.every(x => x.categorie_id), 'categorieën aanwezig');
+  assert.equal(r.voorstel.vergelijking.herkend, 2);
+  assert.equal(r.gelezen, undefined, 'ruwe lezing niet naar de browser');
+  assert.equal(n, 1, 'Gemini niet opnieuw gebruikt');
 });

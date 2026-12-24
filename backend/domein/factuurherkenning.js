@@ -151,6 +151,9 @@ export function koppel(db, g) {
     const prijs = Number.isFinite(Number(r.prijs_per_eenheid)) && r.prijs_per_eenheid !== null ? rond(Number(r.prijs_per_eenheid))
       : Number.isFinite(Number(r.regeltotaal)) && r.regeltotaal !== null ? rond(Number(r.regeltotaal) / aantal) : null;
     const basis = { nr: i + 1, omschrijving: tekst(r.omschrijving) || '', productcode: tekst(r.productcode), aantal, prijs_per_eenheid: prijs };
+    // 24-12: opnieuw gekoppeld uit een eerder voorstel: hetzelfde artikel (als het nog bestaat)
+    if (r._artikel_id && db.prepare('SELECT 1 FROM artikelen WHERE id = ? AND gearchiveerd = 0').get(r._artikel_id))
+      return { ...basis, status: 'herkend', soort: 'artikel', artikel_id: r._artikel_id, artikel: artikelInfo(db, r._artikel_id), via: 'eerder' };
     // a/b: wat het ERP onthouden heeft bij deze leverancier. 24-12: ook als de
     // regel als kost gelezen werd — wat jij ooit als artikel koppelde (bv. lampjes
     // voor projecten), blijft een artikel; de rest (bv. een verlengsnoer) een kost.
