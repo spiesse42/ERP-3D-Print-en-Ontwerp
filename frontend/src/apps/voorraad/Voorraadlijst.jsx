@@ -16,11 +16,11 @@ export default function Voorraadlijst() {
   const { melding, bevestig } = useOmgeving();
   const [datum, setDatum] = useState(standaardDatum);
   const [pct, setPct] = useState('50');
-  const [uit, setUit] = useState([]);          // uitgesloten categorieën
+  const [uit, setUit] = useState(null);        // uitgesloten categorieën (null = standaard: inventaris niet mee)
   const [open, setOpen] = useState({});        // artikel_id → tekst (aangepast aantal open)
   const [bezig, setBezig] = useState(false);
   const pctGetal = uitInvoer(pct);
-  const pad = `/voorraad/voorraadlijst?datum=${datum}&open_pct=${Number.isFinite(pctGetal) ? pctGetal : 50}&uitgesloten=${uit.join(',')}`;
+  const pad = `/voorraad/voorraadlijst?datum=${datum}&open_pct=${Number.isFinite(pctGetal) ? pctGetal : 50}${uit === null ? '' : `&uitgesloten=${uit.join(',')}`}`;
   const { data: l, fout, laden, herlaad } = useData(/^\d{4}-\d{2}-\d{2}$/.test(datum) ? pad : null);
   const { data: vast, herlaad: herlaadVast } = useData('/voorraad/voorraadlijsten');
   const jaar = datum.slice(0, 4);
@@ -36,7 +36,7 @@ export default function Voorraadlijst() {
   }), [l, open, p]); // eslint-disable-line react-hooks/exhaustive-deps
   const mee = regels.filter(r => r.meegeteld);
   const totaal = Math.round(mee.reduce((s, r) => s + r.waarde, 0) * 100) / 100;
-  const body = () => ({ datum, open_pct: p, uitgesloten: uit, open: Object.fromEntries(regels.filter(r => r.type === 'filament').map(r => [r.artikel_id, r.open])) });
+  const body = () => ({ datum, open_pct: p, uitgesloten: uit ?? (l?.uitgesloten || []).map(String), open: Object.fromEntries(regels.filter(r => r.type === 'filament').map(r => [r.artikel_id, r.open])) });
 
   async function excel() {
     setBezig(true);
@@ -74,12 +74,12 @@ export default function Voorraadlijst() {
             <span className="lbl">Grondstoffen</span>
             <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
               {l.categorieen.map(c => (
-                <label key={c.sleutel} className="vinkje"><input type="checkbox" checked={!uit.includes(String(c.sleutel))}
-                  onChange={e => setUit(u => (e.target.checked ? u.filter(x => x !== String(c.sleutel)) : [...u, String(c.sleutel)]))} /> {c.naam} <span className="sub">({c.artikelen})</span></label>
+                <label key={c.sleutel} className="vinkje" title={c.inventaris ? 'Inventaris (gekocht als kost, bv. gereedschap): standaard niet op de voorraadlijst' : undefined}><input type="checkbox" checked={!(uit ?? (l.uitgesloten || []).map(String)).includes(String(c.sleutel))}
+                  onChange={e => setUit(u0 => { const u = u0 ?? (l.uitgesloten || []).map(String); return e.target.checked ? u.filter(x => x !== String(c.sleutel)) : [...u, String(c.sleutel)]; })} /> {c.naam} <span className="sub">({c.artikelen}{c.inventaris ? ', inventaris' : ''})</span></label>
               ))}
             </div>
           </div>}
-          <p className="note" style={{ marginBottom: 0 }}>Tegen aankoopprijs incl. btw (per rol of stuk het gemiddelde van wat er op die datum nog lag). De voorraad wordt teruggerekend naar de gekozen datum: wat je daarna kocht of verbruikte, telt niet. Zelf geprinte producten en diensten zijn geen grondstof en staan er niet in.</p>
+          <p className="note" style={{ marginBottom: 0 }}>Tegen aankoopprijs incl. btw (per rol of stuk het gemiddelde van wat er op die datum nog lag). De voorraad wordt teruggerekend naar de gekozen datum: wat je daarna kocht of verbruikte, telt niet. Zelf geprinte producten en diensten zijn geen grondstof en staan er niet in. Inventaris (artikels gekocht als kost: gereedschap, bureau, inrichting) staat standaard niet aangevinkt.</p>
         </div></div>
 
         {l?.waarschuwingen?.later_gemaakt && <div className="waarschuwing" style={{ marginTop: 10 }}>Je maakt deze lijst na de datum: het aantal <b>open rollen</b> is de stand van vandaag. Pas het per rol aan als dat op {fmtDatum(datum)} anders was.</div>}

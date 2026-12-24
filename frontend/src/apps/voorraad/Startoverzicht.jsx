@@ -39,7 +39,8 @@ export default function Startoverzicht() {
       <ControlePaneel kruimels={[{ label: 'Startoverzicht' }]} rechts={<Link naar="/voorraad/voorraadlijst" className={`btn${s.klaar ? ' primary' : ''}`}>Naar de voorraadlijst 31/12</Link>} />
       <div className="page">
         <div className="kpis">
-          <div className="kpi"><div className="l">Waarde voorraad</div><div className="w">{euro(s.totaal)}</div><div className="s">op {datum(s.datum)}, aankoopprijs incl. btw (open rollen {s.open_pct}%)</div></div>
+          <div className="kpi"><div className="l">Voorraad voor de boekhouding</div><div className="w">{euro(s.totaal_lijst)}</div><div className="s">op {datum(s.datum)}, aankoopprijs incl. btw (open rollen {s.open_pct}%)</div></div>
+          {s.totaal_inventaris > 0 && <div className="kpi"><div className="l">Inventaris (enkel voor jou)</div><div className="w">{euro(s.totaal_inventaris)}</div><div className="s">gereedschap, bureau, inrichting: niet op de voorraadlijst</div></div>}
           <div className="kpi"><div className="l">Artikelen in voorraad</div><div className="w">{s.regels.length}</div><div className="s">{s.posten.length} post{s.posten.length === 1 ? '' : 'en'}</div></div>
           <div className="kpi"><div className="l">Nog na te kijken</div><div className="w">{s.klaar ? '✓' : s.nog_te_doen}</div><div className="s">{s.klaar ? 'klaar om 31/12 vast te leggen' : 'geen prijs, verdachte prijs of zonder post'}</div></div>
         </div>
@@ -49,7 +50,7 @@ export default function Startoverzicht() {
             <thead><tr><th>Post</th><th className="r">Artikelen</th><th className="r">Waarde</th><th className="r">Zonder prijs</th></tr></thead>
             <tbody>{s.posten.map(p => (
               <tr key={p.naam} className={`clk${toonPost === p.naam ? ' gekozen' : ''}`} tabIndex={0} onClick={() => setToonPost(x => (x === p.naam ? null : p.naam))} onKeyDown={e => { if (e.key === 'Enter') setToonPost(x => (x === p.naam ? null : p.naam)); }}>
-                <td><b>{p.naam}</b></td><td className="r num">{p.artikelen}</td><td className="r num">{euro(p.waarde)}</td>
+                <td><b>{p.naam}</b>{p.inventaris && <span className="badge b-neutral" style={{ marginLeft: 6 }} title="Gekocht als kost: telt niet mee op de voorraadlijst van de boekhouder">inventaris</span>}</td><td className="r num">{p.artikelen}</td><td className="r num">{euro(p.waarde)}</td>
                 <td className="r num">{p.zonder_prijs ? <span className="badge b-warn">{p.zonder_prijs}</span> : ''}</td>
               </tr>
             ))}</tbody>
@@ -64,7 +65,7 @@ export default function Startoverzicht() {
               ))}</tbody>
             </table></div>
           )}
-          <p className="note" style={{ margin: '8px 16px' }}>Klik op een post om de artikels te zien. Een artikel zit in de post van de aankoopcategorie waarin het gekocht werd, anders in zijn eigen categorie.</p>
+          <p className="note" style={{ margin: '8px 16px' }}>Klik op een post om de artikels te zien. Een artikel zit in de post van de aankoopcategorie waarin het gekocht werd, anders in zijn eigen categorie. Posten die als kost tellen (gereedschap, bureau, inrichting) zijn inventaris: je houdt ze bij, maar ze staan niet op de voorraadlijst van je boekhoudster.</p>
         </div>
 
         <h2 style={{ fontSize: 16, margin: '20px 0 0' }}>Controlelijst</h2>
