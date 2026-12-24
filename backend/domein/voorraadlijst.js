@@ -28,12 +28,20 @@ function eindeVanDag(datum) {
   return new Date(j, m - 1, d, 23, 59, 59).toISOString().replace('T', ' ').slice(0, 19);
 }
 
-export function berekenVoorraadlijst(db, { datum, open_pct = 50, uitgesloten = [], open = {} } = {}) {
+export function berekenVoorraadlijst(db, { datum, open_pct = 50, uitgesloten = null, open = {} } = {}) {
   if (!geldigeDatum(datum)) throw new DomeinFout('Kies een datum (JJJJ-MM-DD).');
   const pct = Number(open_pct);
   if (!Number.isFinite(pct) || pct < 0 || pct > 100) throw new DomeinFout('Waarde van een open rol: een percentage tussen 0 en 100.');
   const grens = eindeVanDag(datum);
-  const uit = new Set((uitgesloten || []).map(x => (x === null || x === 'geen' ? 'geen' : Number(x))));
+  // 24-12: sleutels: 'filament', 'geen', 'ac<id>' (aankoopcategorie) of een getal (categorie van het artikel)
+  const sleutelVan = x => (x === null || x === 'geen' ? 'geen' : /^(filament|ac\d+)$/.test(String(x)) ? String(x) : Number(x));
+  // uitgesloten niet meegegeven → standaard: de inventaris (posten die als kost tellen) niet
+  const standaardUit = uitgesloten === null || uitgesloten === undefined;
+  const uit = new Set((uitgesloten || []).map(sleutelVan));
+  // 24-12: post van een artikel = de aankoopcategorie waarin het (meestal) gekocht werd; telt die
+  // als kost (gereedschap, bureau, inrichting) → inventaris: niet op de voorraadlijst van de boekhouder
+  const aankoopPost = db.prepare(`SELECT c.id, c.naam, c.telt_als, COUNT(*) n FROM aankoop_regels r JOIN aankoop_categorieen c ON c.id = r.categorie_id
+    WHERE r.artikel_id = ? GROUP BY c.id ORDER BY n DESC LIMIT 1`);
   const paden = categoriePaden(db);
   const artikelen = db.prepare(`SELECT a.*, m.naam AS merk, mat.naam AS materiaal, k.naam AS kleur FROM artikelen a
     LEFT JOIN filament_types ft ON ft.id = a.filament_type_id LEFT JOIN filament_merken m ON m.id = ft.merk_id
@@ -48,12 +56,15 @@ export function berekenVoorraadlijst(db, { datum, open_pct = 50, uitgesloten = [
   const regels = [];
   const categorieen = new Map();
   for (const a of artikelen) {
-    const catSleutel = a.type === 'filament' ? 'filament' : (a.categorie_id ?? 'geen');
-    const catNaam = a.type === 'filament' ? 'Filament' : a.categorie_id ? paden.get(a.categorie_id) || 'Zonder categorie' : 'Zonder categorie';
+    const ap = a.type === 'filament' ? null : aankoopPost.get(a.id);
+    const catSleutel = a.type === 'filament' ? 'filament' : ap ? `ac${ap.id}` : (a.categorie_id ?? 'geen');
+    const catNaam = a.type === 'filament' ? 'Filament' : ap ? ap.naam : a.categorie_id ? paden.get(a.categorie_id) || 'Zonder categorie' : 'Zonder categorie';
+    const inventaris = !!ap && ap.telt_als !== 'voorraad';
+    if (standaardUit && inventaris) uit.add(catSleutel);
     const p = partijen.all(grens, a.id, datum).filter(x => x.rest > 1e-9);
     const aantal = r4(p.reduce((s, x) => s + x.rest, 0));
     if (aantal <= 1e-9) continue;
-    const c = categorieen.get(catSleutel) || { sleutel: catSleutel, naam: catNaam, artikelen: 0, waarde: 0 };
+    const c = categorieen.get(catSleutel) || { sleutel: catSleutel, naam: catNaam, artikelen: 0, waarde: 0, inventaris };
     const metPrijs = p.filter(x => x.prijs_per_eenheid != null);
     const nMet = metPrijs.reduce((s, x) => s + x.rest, 0);
     const prijs = nMet > 1e-9 ? r4(metPrijs.reduce((s, x) => s + x.rest * x.prijs_per_eenheid, 0) / nMet) : null;
@@ -62,8 +73,8 @@ export function berekenVoorraadlijst(db, { datum, open_pct = 50, uitgesloten = [
     const openN = isFil ? Math.min(Math.max(0, Math.floor(Number(open[a.id] ?? a.rollen_open ?? 0)) || 0), Math.ceil(aantal - 1e-9)) : 0;
     const vol = r4(Math.max(0, aantal - openN));
     const waarde = prijs == null ? 0 : r2(vol * prijs + openN * prijs * pct / 100);
-    const uitgeslotenCat = uit.has(catSleutel === 'filament' ? 'filament' : catSleutel);
-    regels.push({ artikel_id: a.id, omschrijving: weergaveNaam(a), type: a.type, categorie: catSleutel, categorie_naam: catNaam, eenheid: a.eenheid,
+    const uitgeslotenCat = uit.has(catSleutel);
+    regels.push({ artikel_id: a.id, omschrijving: weergaveNaam(a), type: a.type, categorie: catSleutel, categorie_naam: catNaam, inventaris, eenheid: a.eenheid,
       aantal, open: openN, vol, prijs, zonder_prijs: zonderPrijs > 1e-9 ? zonderPrijs : 0, waarde, meegeteld: !uitgeslotenCat });
     c.artikelen += 1; c.waarde = r2(c.waarde + waarde); c.meegeteld = !uitgeslotenCat;
     categorieen.set(catSleutel, c);

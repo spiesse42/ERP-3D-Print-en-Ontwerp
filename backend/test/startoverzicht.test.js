@@ -47,3 +47,23 @@ test('S1. posten (filament, aankoopcategorie, zonder post) en controlelijst', as
   assert.ok(s.controles.niet_uit_factuur.some(x => x.artikel_id === ring), 'prijs uit een boeking, niet uit een factuur');
   assert.equal(s.nog_te_doen, 3); assert.equal(s.klaar, false);
 });
+
+test('S2. inventaris: artikel gekocht in een kost-categorie (gereedschap) staat in het startoverzicht maar niet op de voorraadlijst (tenzij aangevinkt)', async () => {
+  const db = getDb();
+  const lev = db.prepare("SELECT id FROM leveranciers WHERE naam = 'Winkel S'").get().id;
+  const bout = ok(await vraag('POST', '/voorraad/artikelen', { type: 'artikel', naam: 'Soldeerbout S', wordt_gekocht: true }), 201).id;
+  const ak = ok(await vraag('POST', '/inkoop/aankopen', { leverancier_id: lev, regels: [{ soort: 'artikel', artikel_id: bout, aantal: 1, prijs_per_eenheid: 12.95 }] }), 201);
+  db.prepare("UPDATE aankoop_regels SET categorie_id = (SELECT id FROM aankoop_categorieen WHERE sleutel = 'gereedschap'), categorie_zelf = 1 WHERE aankoop_id = ?").run(ak.id);
+  ok(await vraag('POST', `/voorraad/artikelen/${bout}/boeking`, { richting: 'in', aantal: 1, prijs_per_eenheid: 12.95 }));
+  const s = ok(await vraag('GET', '/voorraad/startoverzicht'));
+  const post = s.posten.find(p => p.naam === 'Gereedschap & werkmateriaal');
+  assert.ok(post?.inventaris, JSON.stringify(s.posten)); assert.equal(post.op_lijst, false);
+  assert.equal(s.totaal_inventaris, 12.95); assert.equal(Math.round((s.totaal - s.totaal_lijst) * 100) / 100, 12.95);
+  const vandaag = new Date().toISOString().slice(0, 10);
+  const lijst = ok(await vraag('GET', `/voorraad/voorraadlijst?datum=${vandaag}`));
+  assert.ok(!lijst.regels.find(r => r.artikel_id === bout).meegeteld, 'standaard niet op de lijst');
+  const sleutel = lijst.categorieen.find(c => c.naam === 'Gereedschap & werkmateriaal').sleutel;
+  assert.ok(lijst.uitgesloten.includes(sleutel));
+  const alles = ok(await vraag('GET', `/voorraad/voorraadlijst?datum=${vandaag}&uitgesloten=`));
+  assert.ok(alles.regels.find(r => r.artikel_id === bout).meegeteld, 'zelf aangevinkt → wel mee');
+});
