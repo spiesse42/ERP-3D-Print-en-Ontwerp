@@ -13,6 +13,7 @@ import { eenheid } from './artikel.js';
 export default function Voorraadtelling() {
   const { melding, bevestig, zetVuil } = useOmgeving();
   const { data, fout, laden, herlaad } = useData('/voorraad/artikelen');
+  const { data: gekocht } = useData('/voorraad/telling/gekocht');   // 24-12: gekocht per artikel → verbruik
   const [geteld, setGeteld] = useState({});      // artikel_id → tekst
   const [zoek, setZoek] = useState('');
   const [type, setType] = useState(null);
@@ -122,7 +123,15 @@ export default function Voorraadtelling() {
                   <span className="art">{a.type === 'filament'
                     ? <span className="artnaam"><Kleurstaal hex={a.kleur_hex} /><b>{a.materiaal} · {a.kleur}</b></span>
                     : <ArtikelNaam a={a} />}
-                    <span className="sub">{[a.categorie, a.locatie, a.type === 'filament' && a.rollen_open > 0 && a.rol_open_op ? `${a.rollen_open} open sinds ${datum(a.rol_open_op)}` : null].filter(Boolean).join(' · ') || ' '}</span></span>
+                    <span className="sub">{[a.categorie, a.locatie, a.type === 'filament' && a.rollen_open > 0 && a.rol_open_op ? `${a.rollen_open} open sinds ${datum(a.rol_open_op)}` : null].filter(Boolean).join(' · ') || ' '}</span>
+                    {(() => {   // 24-12: gekocht en (na het tellen) verbruikt
+                      const k = gekocht?.[a.id];
+                      if (!k) return null;
+                      const g = uitInvoer(geteld[a.id]);
+                      const verbruikt = g === null || Number.isNaN(g) ? null : Math.round((k.gekocht - g) * 1e4) / 1e4;
+                      return <span className="sub" title={`${k.aankopen} aankoop${k.aankopen === 1 ? '' : 'en'}${k.eerste ? `, ${datum(k.eerste)}${k.laatste !== k.eerste ? ` – ${datum(k.laatste)}` : ''}` : ''}`}>
+                        Gekocht: {aantal(k.gekocht)}{k.leverancier ? ` (${k.leverancier}${k.aankopen > 1 ? ' e.a.' : ''})` : ''}{verbruikt !== null && verbruikt >= 0 ? <> → <b>{aantal(verbruikt)} verbruikt</b></> : verbruikt !== null ? ' → meer geteld dan gekocht' : ''}</span>;
+                    })()}</span>
                   <span className="r num sys">{aantal(a.voorraad)} <span className="sub">{eenheid(a.voorraad, a.eenheid)}</span></span>
                   <span className="r">
                     <label className="sr-only" htmlFor={`t-${a.id}`}>Geteld: {a.weergave}</label>
