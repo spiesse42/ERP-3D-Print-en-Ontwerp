@@ -185,7 +185,7 @@ export default function FactuurInlezen() {
   useEffect(() => { if (fase === 'nakijken' && f && lees && begin.current?.token !== lees.token) begin.current = { token: lees.token, json: JSON.stringify(f) }; }, [fase, f, lees]);
   useEffect(() => {
     if (!wachtrijId) return;
-    setFout(null); setFase('lezen');
+    setFout(null); setFase('lezen'); setBezig(false);
     api.get(`/inkoop/inlezen/wachtrij/${wachtrijId}`).then(r => toon(r, true)).catch(e => { setFout(e.message); setFase('kiezen'); });
   }, [wachtrijId]);
 
@@ -244,7 +244,8 @@ export default function FactuurInlezen() {
   async function afhandelen() {
     setBezig(true);
     try { await api.post(`/inkoop/inlezen/wachtrij/${f.wachtrij_id}/afhandelen`, { pdf: true }); zetVuil(false); naVerwerken('Afgehandeld.'); }
-    catch (e) { melding(e.message, 'fout'); setBezig(false); }
+    catch (e) { melding(e.message, 'fout'); }
+    finally { setBezig(false); }
   }
 
   async function bevestig() {
