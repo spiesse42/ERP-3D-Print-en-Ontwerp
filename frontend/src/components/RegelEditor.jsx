@@ -234,6 +234,10 @@ function Totaal({ r }) {
 // alleenKost (23-10): dossier "Voorraad" — geen verkoopprijs, korting of eindbedrag, enkel de productiekost.
 // productKeuze (24-10): enkel bij een klantdossier — het product van een
 // printregel; zijn onderdelen (sleutelring…) tellen mee in prijs en levering.
+// 29-12: in een dossier kiesbaar als "Artikel / dienst": alles wat verkocht wordt,
+// plus gekochte artikelen (onderdelen uit een factuur) — die aan inkoopprijs.
+export const kiesbaarInDossier = a => a.type !== 'filament' && (a.wordt_verkocht || (a.type === 'artikel' && a.wordt_gekocht && !a.zelf_geprint));
+
 export default function RegelEditor({ regels, onWijzig, uitkomst, printers, filamenten, prijsgroepen, artikelen, tarieven, herkomst, onArtikelGemaakt, alleenLezen = false, eindproducten = null, producten = null, alleenKost = false, productKeuze = null, onProfielBewaard = null, onderdeelKeuze = null }) {
   const actueel = useRef(regels);
   actueel.current = regels;
@@ -372,7 +376,12 @@ export default function RegelEditor({ regels, onWijzig, uitkomst, printers, fila
               {r.type === 'artikel' && <>
                 <label className="breed">Artikel / dienst<select className="inp" value={r.artikel_id} onChange={e => (e.target.value === NIEUW ? setNieuwVoor(r.sleutel) : zet(i, { artikel_id: e.target.value }))}>
                   <option value="">Kies…</option>
-                  {(artikelen || []).map(a => <option key={a.id} value={a.id}>{a.weergave} · {euro(a.verkoopprijs)}{a.vaste_prijs ? ' (doorgerekend)' : ''}</option>)}
+                  <optgroup label="Verkoopartikelen en diensten">
+                    {(artikelen || []).filter(a => a.wordt_verkocht).map(a => <option key={a.id} value={a.id}>{a.weergave} · {euro(a.verkoopprijs)}{a.vaste_prijs ? ' (doorgerekend)' : ''}</option>)}
+                  </optgroup>
+                  {(artikelen || []).some(a => !a.wordt_verkocht) && <optgroup label="Gekochte artikelen (aan inkoopprijs)">
+                    {(artikelen || []).filter(a => !a.wordt_verkocht).map(a => <option key={a.id} value={a.id}>{a.weergave} · {a.kost?.bedrag != null ? `${euro(a.kost.bedrag)} inkoop` : 'geen inkoopprijs'}{a.voorraad != null ? ` · ${String(a.voorraad).replace('.', ',')} in voorraad` : ''}</option>)}
+                  </optgroup>}
                   <option value={NIEUW}>+ Nieuw artikel of dienst…</option>
                 </select></label>
                 <label>Aantal<input className="inp num" inputMode="decimal" value={r.aantal} onChange={e => zet(i, { aantal: e.target.value })} /></label>

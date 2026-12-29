@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useData } from '../../schil/useData.js';
 import { Fout } from '../../schil/Weergaven.jsx';
 import Icoon from '../../schil/Icoon.jsx';
-import RegelEditor, { Totalen, nieuweRegel, useBerekening, TYPES } from '../../components/RegelEditor.jsx';
+import RegelEditor, { kiesbaarInDossier, Totalen, nieuweRegel, useBerekening, TYPES } from '../../components/RegelEditor.jsx';
 
 // Proefberekening (stap 4): de rekenmotor uitproberen zonder iets te bewaren,
 // bv. om een offerte uit het oude pakket na te rekenen. In stap 5 wordt
@@ -22,7 +22,7 @@ export default function Proefberekening() {
       <div className="pbody">
         <RegelEditor regels={regels} onWijzig={setRegels} uitkomst={uitkomst} tarieven={tarieven} printers={printers}
           filamenten={(artikelen || []).filter(a => a.type === 'filament')} prijsgroepen={prijsgroepen}
-          artikelen={(artikelen || []).filter(a => a.type !== 'filament' && a.wordt_verkocht)}
+          artikelen={(artikelen || []).filter(kiesbaarInDossier)}
           herkomst="proefberekening" onArtikelGemaakt={herlaadArtikelen} />
         <div className="toevoegen">
           {TYPES.map(([w, l]) => <button key={w} type="button" className="btn" onClick={() => setRegels(r => [...r, nieuweRegel(w)])}><Icoon naam="plus" maat={14} /> {l}</button>)}

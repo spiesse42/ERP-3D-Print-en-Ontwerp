@@ -204,3 +204,20 @@ test('G8. printregel → printprofiel van het product; één kost per stuk (zelf
   assert.deepEqual([p2.profiel.tijd_min, p2.profiel.voorbereiding_min, p2.profiel.nabewerking_min], [37.55, 10, 0.5]);
   assert.equal((await vraag('POST', `/productie/printprofiel/${hond}/uit-regel`, { regel: { type: 'ontwerp' } })).status, 400);
 });
+
+test('G9. gekocht artikel (enkel "gekocht", uit een factuur) bruikbaar in een dossier: aan inkoopprijs, levering uit voorraad', async () => {
+  const tand = (await vraag('POST', '/voorraad/artikelen', { type: 'artikel', naam: 'Tandwiel test', wordt_gekocht: true })).data.id;
+  await vraag('POST', `/voorraad/artikelen/${tand}/boeking`, { richting: 'in', aantal: 2, prijs_per_eenheid: 4.25, reden: 'ontvangst' });
+  const dd = (await vraag('POST', '/dossiers', { titel: 'Herstelling', klant_id: klant, regels: [{ type: 'artikel', artikel_id: tand, aantal: 2 }] })).data;
+  const b = dd.berekening.regels[0]._berekend;
+  assert.equal(b.eindbedrag, 8.5, 'inkoopprijs × aantal');
+  assert.ok(dd.berekening.volledig, 'niet "onvolledig"');
+  assert.deepEqual(dd.leverbaar.map(x => x.omschrijving), ['Tandwiel test']);
+  const r = await vraag('POST', `/dossiers/${dd.id}/leveringen`, { datum: vandaag, regels: [{ regel_id: dd.leverbaar[0].regel_id, aantal: 2 }] });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.equal(await voorraad(tand), 0, 'uit voorraad');
+  // zonder inkoopprijs: blijft onvolledig (eindbedrag zelf invullen)
+  const leeg = (await vraag('POST', '/voorraad/artikelen', { type: 'artikel', naam: 'Zonder prijs test', wordt_gekocht: true })).data.id;
+  const d2 = (await vraag('POST', '/dossiers', { titel: 'Leeg', klant_id: klant, regels: [{ type: 'artikel', artikel_id: leeg, aantal: 1 }] })).data;
+  assert.equal(d2.berekening.volledig, false);
+});

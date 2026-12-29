@@ -21,7 +21,11 @@ function sql(db) {
       groep: db.prepare(`SELECT ft.id, m.naam || ' ' || mat.naam AS naam, ft.verkoopprijs_per_kg FROM filament_types ft
         JOIN filament_merken m ON m.id = ft.merk_id JOIN filament_materialen mat ON mat.id = ft.materiaal_id WHERE ft.id = ?`),
       printer: db.prepare('SELECT id, naam, machine_per_uur, verbruik_watt, slijtage_per_print, actief FROM printers WHERE id = ?'),
-      artikel: db.prepare('SELECT id, type, naam, verkoopprijs, wordt_verkocht, vaste_prijs FROM artikelen WHERE id = ?'),
+      artikel: db.prepare('SELECT id, type, naam, verkoopprijs, wordt_verkocht, wordt_gekocht, vaste_prijs, inkoopprijs FROM artikelen WHERE id = ?'),
+      // 29-12: gekocht (niet verkocht) artikel in een dossier → inkoopprijs: gemiddelde van de voorraad, anders de laatste aankoop
+      inkoopRest: db.prepare(`SELECT SUM(aantal_resterend * prijs_per_eenheid) / SUM(aantal_resterend) p FROM voorraad_partijen
+        WHERE artikel_id = ? AND aantal_resterend > 0 AND prijs_per_eenheid IS NOT NULL`),
+      inkoopLaatst: db.prepare(`SELECT prijs_per_eenheid p FROM voorraad_partijen WHERE artikel_id = ? AND prijs_per_eenheid IS NOT NULL ORDER BY ontvangen_op DESC, id DESC LIMIT 1`),
     };
     cache.set(db, s);
   }
@@ -75,6 +79,11 @@ export function verrijk(db, regels, { filamentInkoop = false, onderdelen = true,
     }
     if (r?.type === 'artikel') {
       const a = r.artikel_id ? q.artikel.get(r.artikel_id) : null;
+      // 29-12: een gekocht onderdeel (uit een factuur, niet als verkoopartikel aangeduid) aan inkoopprijs, zonder marge
+      if (a && a.type === 'artikel' && !a.wordt_verkocht && a.wordt_gekocht) {
+        const ink = q.inkoopRest.get(a.id)?.p ?? q.inkoopLaatst.get(a.id)?.p ?? a.inkoopprijs ?? null;
+        return { ...r, naam: a.naam, prijs: ink == null ? null : Math.round(ink * 100) / 100, vaste_prijs: false, prijs_bron: 'inkoop', ...metAfspraak(r) };
+      }
       if (!a || a.type === 'filament' || !a.wordt_verkocht) return { ...r, naam: a?.naam ?? r.naam, prijs: null, vaste_prijs: false };
       return { ...r, naam: a.naam, prijs: a.verkoopprijs, vaste_prijs: !!a.vaste_prijs, ...metAfspraak(r) };
     }
