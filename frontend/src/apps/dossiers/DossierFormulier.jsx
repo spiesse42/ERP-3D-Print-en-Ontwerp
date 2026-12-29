@@ -9,7 +9,7 @@ import Historiek from '../../schil/Historiek.jsx';
 import Bijlagen from '../../schil/Bijlagen.jsx';
 import Icoon from '../../schil/Icoon.jsx';
 import KeuzeMetToevoegen from '../../components/KeuzeMetToevoegen.jsx';
-import RegelEditor, { Totalen, TYPES, nieuweRegel, naarApi, vanApi, useBerekening, regelsUitProduct } from '../../components/RegelEditor.jsx';
+import RegelEditor, { kiesbaarInDossier, Totalen, TYPES, nieuweRegel, naarApi, vanApi, useBerekening, regelsUitProduct } from '../../components/RegelEditor.jsx';
 import { euro, datum } from '../../lib/formaat.js';
 import { klantNaam } from '../klanten/klant.js';
 import { FASE, SOORT, FaseBadge, VOOR_AFREKENING } from './dossier.jsx';
@@ -323,7 +323,7 @@ export default function DossierFormulier() {
                 <RegelEditor regels={form.regels} onWijzig={regels => setForm(f => ({ ...f, regels: typeof regels === 'function' ? regels(f.regels) : regels }))}
                   uitkomst={uitkomst} tarieven={tarieven} printers={printers} alleenLezen={kopVast}
                   filamenten={artikelenZicht.filter(a => a.type === 'filament')} prijsgroepen={prijsgroepen}
-                  artikelen={artikelenZicht.filter(a => a.type !== 'filament' && a.wordt_verkocht)}
+                  artikelen={artikelenZicht.filter(kiesbaarInDossier)}
                   herkomst="dossier" onArtikelGemaakt={herlaadArtikelen} alleenKost={form.kop.soort === 'eigen'}
                   eindproducten={form.kop.soort === 'eigen' ? artikelenZicht.filter(a => a.type === 'artikel' && a.zelf_geprint) : null}
                   productKeuze={form.kop.soort === 'klant' ? artikelenZicht.filter(a => a.type === 'artikel' && a.zelf_geprint) : null}
