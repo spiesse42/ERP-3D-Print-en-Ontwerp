@@ -239,7 +239,11 @@ export default function AankoopFormulier() {
                                   {oud?.categorie && r.categorie_id === oud.categorie_id && !oud.categorie_zelf && <span className="sub" title="Geraden door het ERP; kies zelf om het vast te zetten"> geraden</span>}
                                 </div>
                               </td>
-                              <td className="r"><input className="inp num" aria-label="Aantal" inputMode="decimal" style={{ width: 70 }} disabled={alleenLezen} value={r.aantal} onChange={e => zetRegel(i, 'aantal')(e.target.value)} />{art && <div className="sub">{art.eenheid}</div>}</td>
+                              <td className="r"><input className="inp num" aria-label="Aantal" inputMode="decimal" style={{ width: 70 }} disabled={alleenLezen} value={r.aantal} onChange={e => zetRegel(i, 'aantal')(e.target.value)} />{art && (() => {
+                                // 31-12: per verpakking gekocht → hoeveel stuks dat in voorraad geeft
+                                const fv = r.soort === 'artikel' ? ((oud && String(oud.artikel_id) === String(r.artikel_id) ? oud.per_verpakking : null) ?? art.stuks_per_verpakking) : null;
+                                return fv > 0 && fv !== 1 ? <div className="sub" title={`1 verpakking = ${aantal(fv)} stuks (instellen bij het artikel, tabblad Aankopen)`}>× {aantal(fv)}{a > 0 ? ` = ${aantal(Math.round(a * fv * 1e4) / 1e4)} st.` : ''}</div> : <div className="sub">{art.eenheid}</div>;
+                              })()}</td>
                               <td className="r"><input className="inp num" aria-label="Prijs per eenheid" inputMode="decimal" style={{ width: 80 }} disabled={vast} value={r.prijs_per_eenheid} onChange={e => zetRegel(i, 'prijs_per_eenheid')(e.target.value)} /></td>
                               <td className="r num">{a > 0 && p !== null && !Number.isNaN(p) && (p >= 0 || r.soort === 'kost') ? euro(a * p) : <span className="sub">—</span>}</td>
                               {!nieuw && <td className="r num">{oud?.ontvangbaar ? `${aantal(oud.ontvangen)} / ${aantal(oud.aantal)}` : <span className="sub">—</span>}</td>}

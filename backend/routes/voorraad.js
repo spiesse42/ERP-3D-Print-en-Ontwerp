@@ -14,6 +14,7 @@ import { kostVanArtikel } from './producten.js';
 import multer from 'multer';
 import { tellingExcel, leesTellingExcel } from '../domein/tellinglijst.js';
 import { startoverzicht } from '../domein/startoverzicht.js';
+import { aankopenVanArtikel, zetVerpakking } from '../domein/verpakking.js';
 
 const r = Router();
 
@@ -257,7 +258,7 @@ r.delete('/artikelen/:id', (req, res) => {
 function zetPartijPrijs(db, partij, prijs) {
   const oud = partij.prijs_per_eenheid;
   db.prepare('UPDATE voorraad_partijen SET prijs_per_eenheid = ? WHERE id = ?').run(prijs, partij.id);
-  if (partij.aankoop_regel_id) db.prepare('UPDATE aankoop_regels SET prijs_per_eenheid = ? WHERE id = ? AND prijs_per_eenheid IS NULL').run(prijs, partij.aankoop_regel_id);
+  if (partij.aankoop_regel_id) db.prepare('UPDATE aankoop_regels SET prijs_per_eenheid = ROUND(? * COALESCE(per_verpakking, 1), 4) WHERE id = ? AND prijs_per_eenheid IS NULL').run(prijs, partij.aankoop_regel_id);
   const f = v => (v == null ? 'geen' : `€ ${String(v).replace('.', ',')}`);
   logGebeurtenis(db, 'artikel', partij.artikel_id, 'gewijzigd', `Aankoopprijs partij van ${partij.ontvangen_op}: ${f(oud)} → ${f(prijs)}`);
 }
@@ -296,6 +297,12 @@ r.put('/artikelen/:id/prijs-aanvullen', metFouten((req, res) => {
   const l = db.prepare('SELECT * FROM voorraad_partijen WHERE artikel_id = ? AND prijs_per_eenheid IS NULL').all(idVan(req));
   db.transaction(() => l.forEach(p => zetPartijPrijs(db, p, prijs)))();
   res.json({ aangevuld: l.length });
+}));
+// 31-12: op welke aankopen/facturen staat dit artikel; verpakkingsgrootte instellen
+r.get('/artikelen/:id/aankopen', metFouten((req, res) => res.json(aankopenVanArtikel(getDb(), idVan(req)))));
+r.post('/artikelen/:id/verpakking', metFouten((req, res) => {
+  const db = getDb();
+  res.json(db.transaction(() => zetVerpakking(db, idVan(req), { stuks: req.body?.stuks, omrekenen: !!req.body?.omrekenen }))());
 }));
 r.get('/artikelen/:id/partijen', metFouten((req, res) => {
   // herkomst: aankoop, of (stap 6c) de printopdracht/het dossier dat de stuks maakte
@@ -394,7 +401,7 @@ r.get('/te-bestellen', metFouten((req, res) => res.json(teBestellen(getDb()))));
 // 24-12: hoeveel er van elk artikel gekocht werd (alle bestelde, niet-geannuleerde
 // aankopen, ook historische "zonder voorraad") → bij de telling: verbruik = gekocht − geteld
 r.get('/telling/gekocht', metFouten((req, res) => {
-  const rijen = getDb().prepare(`SELECT r.artikel_id, ROUND(SUM(r.aantal), 4) AS gekocht, COUNT(DISTINCT a.id) AS aankopen,
+  const rijen = getDb().prepare(`SELECT r.artikel_id, ROUND(SUM(r.aantal * COALESCE(r.per_verpakking, 1)), 4) AS gekocht, COUNT(DISTINCT a.id) AS aankopen,
       MIN(a.datum) AS eerste, MAX(a.datum) AS laatste,
       (SELECT l.naam FROM aankopen a2 JOIN aankoop_regels r2 ON r2.aankoop_id = a2.id LEFT JOIN leveranciers l ON l.id = a2.leverancier_id
         WHERE r2.artikel_id = r.artikel_id AND a2.besteld_op IS NOT NULL AND a2.geannuleerd_op IS NULL ORDER BY a2.datum DESC, a2.id DESC LIMIT 1) AS leverancier

@@ -252,3 +252,46 @@ test('factuur koppelen aan een bestelling: verzending met een andere naam en reg
   assert.equal(a.status, 'ontvangen');
   assert.equal(ok(await vraag('GET', `/voorraad/artikelen/${art}`)).voorraad, 1, 'één rol in voorraad, niet twee');
 });
+
+test('verpakking: 3 dozen van 100 → 300 stuks in voorraad; aankopen per artikel; omrekenen', async () => {
+  const doos = ok(await vraag('POST', '/voorraad/artikelen', { type: 'artikel', naam: 'Ringen per doos', wordt_gekocht: true }), 201).id;
+  // oude aankoop van vóór de verpakkingsgrootte: 2 "stuks" (eigenlijk dozen) ontvangen
+  let r = ok(await vraag('POST', '/inkoop/aankopen', { leverancier_id: action, regels: [{ soort: 'artikel', artikel_id: doos, aantal: 2, prijs_per_eenheid: 4 }] }), 201);
+  ok(await vraag('POST', `/inkoop/aankopen/${r.id}/bestellen`));
+  let a = ok(await vraag('GET', `/inkoop/aankopen/${r.id}`));
+  ok(await vraag('POST', `/inkoop/aankopen/${r.id}/ontvangen`, { lijnen: [{ regel_id: a.regels[0].id, aantal: 2 }] }));
+  assert.equal(ok(await vraag('GET', `/voorraad/artikelen/${doos}`)).voorraad, 2);
+  // verpakking instellen + bestaande voorraad omrekenen: 2 dozen → 200 stuks à € 0,04
+  fout(await vraag('POST', `/voorraad/artikelen/${doos}/verpakking`, { stuks: '0' }), /groter dan 0/);
+  ok(await vraag('POST', `/voorraad/artikelen/${doos}/verpakking`, { stuks: '100', omrekenen: true }));
+  let art = ok(await vraag('GET', `/voorraad/artikelen/${doos}`));
+  assert.deepEqual([art.voorraad, art.stuks_per_verpakking, art.inkoopprijs], [200, 100, 0.04]);
+  a = ok(await vraag('GET', `/inkoop/aankopen/${r.id}`));
+  assert.deepEqual([a.status, a.regels[0].ontvangen], ['ontvangen', 2], 'oude aankoop blijft volledig ontvangen');
+  // nieuwe aankoop: 3 dozen à € 4,50 → 300 stuks à € 0,045
+  r = ok(await vraag('POST', '/inkoop/aankopen', { leverancier_id: action, extern_factuurnummer: 'F-DOOS', regels: [{ soort: 'artikel', artikel_id: doos, aantal: 3, prijs_per_eenheid: '4,50' }] }), 201);
+  ok(await vraag('POST', `/inkoop/aankopen/${r.id}/bestellen`));
+  assert.equal(ok(await vraag('GET', `/voorraad/artikelen/${doos}`)).besteld, 300, 'besteld in stuks');
+  a = ok(await vraag('GET', `/inkoop/aankopen/${r.id}`));
+  assert.equal(a.regels[0].per_verpakking, 100);
+  fout(await vraag('POST', `/inkoop/aankopen/${r.id}/ontvangen`, { lijnen: [{ regel_id: a.regels[0].id, aantal: 4 }] }), /nog maar 3 open/);
+  a = ok(await vraag('POST', `/inkoop/aankopen/${r.id}/ontvangen`, { lijnen: [{ regel_id: a.regels[0].id, aantal: 3 }] }));
+  assert.equal(a.status, 'ontvangen');
+  art = ok(await vraag('GET', `/voorraad/artikelen/${doos}`));
+  assert.deepEqual([art.voorraad, art.besteld, art.inkoopprijs], [500, 0, 0.045]);
+  const p = ok(await vraag('GET', `/voorraad/artikelen/${doos}/partijen`));
+  assert.ok(p.some(x => x.aantal_ontvangen === 300 && x.prijs_per_eenheid === 0.045));
+  // op welke aankopen staat het
+  const l = ok(await vraag('GET', `/voorraad/artikelen/${doos}/aankopen`));
+  assert.equal(l.length, 2);
+  assert.deepEqual([l[0].factuurnummer, l[0].aantal, l[0].stuks, l[0].ontvangen_stuks, l[0].status, l[0].prijs_per_stuk], ['F-DOOS', 3, 300, 300, 'ontvangen', 0.045]);
+  assert.deepEqual([l[1].stuks, l[1].status], [200, 'ontvangen']);
+  // gekocht (voorraadtelling) in stuks
+  assert.equal(ok(await vraag('GET', '/voorraad/telling/gekocht'))[doos].gekocht, 500);
+  // bestelling maken vanuit "te bestellen": 250 stuks → 3 dozen
+  const [c] = ok(await vraag('POST', '/inkoop/bestelling-maken', { regels: [{ artikel_id: doos, aantal: 250 }] }), 201);
+  assert.equal(ok(await vraag('GET', `/inkoop/aankopen/${c.id}`)).regels[0].aantal, 3);
+  // filament kan geen verpakking krijgen
+  const fil = getDb().prepare("SELECT id FROM artikelen WHERE type = 'filament' LIMIT 1").get();
+  if (fil) fout(await vraag('POST', `/voorraad/artikelen/${fil.id}/verpakking`, { stuks: 10 }), /enkel bij een artikel/);
+});
