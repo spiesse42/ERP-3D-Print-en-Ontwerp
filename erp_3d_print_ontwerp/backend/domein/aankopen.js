@@ -291,8 +291,12 @@ export function heropen(db, aankoopId) {
     logGebeurtenis(db, 'aankoop', aankoopId, 'status', 'Terug naar concept');
   } else if (a.status === 'afgesloten' && a.zonder_voorraad) {
     // 23-12: historische factuur toch nog ontvangen (bv. per vergissing zonder voorraad ingelezen)
-    db.prepare('UPDATE aankopen SET zonder_voorraad = 0 WHERE id = ?').run(aankoopId);
-    logGebeurtenis(db, 'aankoop', aankoopId, 'status', 'Heropend: niet langer "zonder voorraad", kan ontvangen worden');
+    // 31-12: staat er geen artikel op (enkel kostregels, bv. een onderdeel dat als kost gelezen
+    // werd), dan terug naar concept: zo kan een regel artikel worden en daarna ontvangen
+    const teOntvangen = a.regels.some(r => r.ontvangbaar);
+    db.prepare(`UPDATE aankopen SET zonder_voorraad = 0${teOntvangen ? '' : ', besteld_op = NULL'} WHERE id = ?`).run(aankoopId);
+    logGebeurtenis(db, 'aankoop', aankoopId, 'status', teOntvangen ? 'Heropend: niet langer "zonder voorraad", kan ontvangen worden'
+      : 'Heropend als concept: niet langer "zonder voorraad"; er stond geen artikel op (enkel kosten), zet een regel om naar artikel om te ontvangen');
   } else if (a.status === 'afgesloten') {
     db.prepare('UPDATE aankopen SET besteld_op = NULL WHERE id = ?').run(aankoopId);
     logGebeurtenis(db, 'aankoop', aankoopId, 'status', 'Terug naar concept');
