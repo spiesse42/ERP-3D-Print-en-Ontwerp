@@ -103,6 +103,24 @@ export default function AankoopFormulier() {
     catch (e) { melding(e.message, 'fout'); }
   }
   // 31-12: oude factuur (zonder voorraad) toch in voorraad: meteen het ontvangvenster, of uitleg als er geen artikel op staat
+  // 31-12: kostregel → artikel (aangemaakt of op naam gevonden); bij een ingeboekte aankoop meteen in voorraad
+  const alsArtikel = async regel => {
+    if (vuil) { melding('Sla eerst je wijzigingen op of verwerp ze.', 'fout'); return; }
+    const cat = (cats?.categorieen || []).find(c => c.id === regel.categorie_id);
+    const kostCat = cat && cat.telt_als !== 'voorraad';
+    const ingeboekt = !!ak.besteld_op;
+    if (!await bevestig({
+      titel: 'Als artikel in voorraad?',
+      tekst: `Van "${regel.omschrijving}" wordt een artikel gemaakt (of het bestaande artikel met die naam gebruikt) en deze regel wordt eraan gekoppeld.${ingeboekt ? ` ${aantal(regel.aantal)} komt meteen in voorraad, op de factuurdatum en aan de factuurprijs; wat al verbruikt is zet je recht in de Voorraadtelling.` : ' Het komt in voorraad zodra je de aankoop ontvangt.'}${kostCat ? ` Let op: de categorie "${cat.naam}" telt als kost. Het artikel staat dan als inventaris, niet op de voorraadlijst van je boekhoudster. Moet het meetellen (bv. lijm voor je producten), kies dan eerst een voorraadcategorie zoals "Onderdelen voor producten" en sla op.` : ''}`,
+      bevestigLabel: 'Artikel maken', annuleerLabel: 'Terug',
+    })) return;
+    try {
+      const { verslag } = await api.post(`/inkoop/aankopen/${ak.id}/regels/${regel.id}/artikel`, {});
+      melding(`${verslag.naam}: ${verslag.nieuw ? 'nieuw artikel aangemaakt' : 'gekoppeld aan het bestaande artikel'}${verslag.ingeboekt ? `, ${aantal(verslag.aantal)} in voorraad` : ''}.`);
+      await herlaad(); setVersie(v => v + 1);
+    } catch (e) { melding(e.message, 'fout'); }
+  };
+
   const tochOntvangen = () => actie('heropenen', '', { titel: 'Toch in voorraad ontvangen?', tekst: `${ak.nummer} werd ingelezen zonder voorraad (de voorraad was al geteld). Heropenen om (een deel van) de regels toch in voorraad te ontvangen? Je kiest daarna zelf hoeveel.`, bevestigLabel: 'Heropenen', annuleerLabel: 'Terug' },
     na => {
       if (na?.regels?.some(r => r.openstaand > 0)) { setOntvangen(true); return true; }
@@ -235,7 +253,12 @@ export default function AankoopFormulier() {
                                   </div>
                                 ))}
                                 {r.soort === 'kost' && (<>
-                                  <input className="inp" aria-label="Omschrijving" disabled={alleenLezen} placeholder="bv. Verzending" value={r.omschrijving} onChange={e => zetRegel(i, 'omschrijving')(e.target.value)} />
+                                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                                    <input className="inp" aria-label="Omschrijving" disabled={alleenLezen} placeholder="bv. Verzending" value={r.omschrijving} onChange={e => zetRegel(i, 'omschrijving')(e.target.value)} />
+                                    {/* 31-12: een kost (lijm, tape, …) toch als artikel in voorraad */}
+                                    {!alleenLezen && oud?.soort === 'kost' && <button type="button" className="btn klein" style={{ whiteSpace: 'nowrap' }}
+                                      title="Maak van deze regel een artikel dat in de voorraad meetelt" onClick={() => alsArtikel(oud)}>Als artikel</button>}
+                                  </div>
                                 </>)}
                                 {/* 24-12: categorie (leeg = het ERP raadt bij het bewaren) */}
                                 <div style={{ marginTop: 4 }}>

@@ -12,6 +12,7 @@ import {
   leesAankoop, leesAankopen, leesKop, leesRegelInvoer, maakAankoop, bewaarAankoop,
   bestel, annuleer, heropen, ontvang, bestellingenMaken,
 } from '../domein/aankopen.js';
+import { kostregelNaarArtikel } from '../domein/startoverzicht.js';
 
 const r = Router();
 
@@ -80,6 +81,12 @@ r.post('/aankopen/:id/heropenen', metFouten((req, res) => {
   const db = getDb(); const id = idVan(req);
   db.transaction(() => heropen(db, id))();
   res.json(leesAankoop(db, id));
+}));
+// 31-12: kostregel → artikel (aangemaakt of op naam gevonden), bij een bestelde/ingeboekte aankoop ook in voorraad
+r.post('/aankopen/:id/regels/:regelId/artikel', metFouten((req, res) => {
+  const db = getDb(); const id = idVan(req);
+  const verslag = db.transaction(() => kostregelNaarArtikel(db, id, req.params.regelId))();
+  res.json({ verslag, aankoop: leesAankoop(db, id) });
 }));
 // POST { lijnen: [{ regel_id, aantal, merk_id?, nieuwe_prijs_per_kg? }], datum?, locatie? }
 r.post('/aankopen/:id/ontvangen', metFouten((req, res) => {

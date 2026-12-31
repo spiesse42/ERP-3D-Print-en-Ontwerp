@@ -161,3 +161,30 @@ test('S6. aangebroken bijhouden: voorstel op naam, open rollen in de telling en 
   assert.deepEqual({ ...na }, { open_bijhouden: 0, rollen_open: 0 });
   assert.ok(open_bijhouden !== undefined);
 });
+
+test('S7. bij een aankoop: elke kostregel kan een artikel worden (ook in een kost-categorie); concept = koppelen, ontvangen volgt', async () => {
+  const db = getDb();
+  const lev = db.prepare("SELECT id FROM leveranciers WHERE naam = 'Winkel S'").get().id;
+  // ingeboekt: alleslijm in "Gereedschap & werkmateriaal"
+  const ak = ok(await vraag('POST', '/inkoop/aankopen', { leverancier_id: lev, regels: [{ soort: 'kost', omschrijving: 'cre-ation alleslijm 100ml S', aantal: 2, prijs_per_eenheid: 0.74 }] }), 201);
+  ok(await vraag('POST', `/inkoop/aankopen/${ak.id}/bestellen`, {}));
+  db.prepare(`UPDATE aankoop_regels SET categorie_id = (SELECT id FROM aankoop_categorieen WHERE sleutel = 'gereedschap'), categorie_zelf = 1 WHERE aankoop_id = ?`).run(ak.id);
+  const regel = db.prepare('SELECT id FROM aankoop_regels WHERE aankoop_id = ?').get(ak.id).id;
+  const { verslag, aankoop } = ok(await vraag('POST', `/inkoop/aankopen/${ak.id}/regels/${regel}/artikel`, {}));
+  assert.equal(verslag.ingeboekt, true); assert.equal(verslag.aantal, 2);
+  assert.equal(aankoop.regels[0].soort, 'artikel'); assert.equal(aankoop.status, 'ontvangen');
+  assert.equal(ok(await vraag('GET', `/voorraad/artikelen/${verslag.artikel_id}`)).voorraad, 2);
+  // tweede keer: geen kostregel meer
+  assert.equal((await vraag('POST', `/inkoop/aankopen/${ak.id}/regels/${regel}/artikel`, {})).status, 400);
+
+  // concept: enkel koppelen, voorraad pas bij ontvangen
+  const c = ok(await vraag('POST', '/inkoop/aankopen', { leverancier_id: lev, regels: [{ soort: 'kost', omschrijving: 'cre-ation tacky glue 100ml S', aantal: 1, prijs_per_eenheid: 0.74 }] }), 201);
+  const cr = db.prepare('SELECT id FROM aankoop_regels WHERE aankoop_id = ?').get(c.id).id;
+  const v2 = ok(await vraag('POST', `/inkoop/aankopen/${c.id}/regels/${cr}/artikel`, {})).verslag;
+  assert.equal(v2.ingeboekt, false);
+  assert.equal(ok(await vraag('GET', `/voorraad/artikelen/${v2.artikel_id}`)).voorraad, 0);
+  ok(await vraag('POST', `/inkoop/aankopen/${c.id}/ontvangen`, { lijnen: [{ regel_id: cr, aantal: 1 }] }));
+  assert.equal(ok(await vraag('GET', `/voorraad/artikelen/${v2.artikel_id}`)).voorraad, 1);
+  // regel van een andere aankoop: geweigerd
+  assert.equal((await vraag('POST', `/inkoop/aankopen/${ak.id}/regels/${cr}/artikel`, {})).status, 400);
+});
