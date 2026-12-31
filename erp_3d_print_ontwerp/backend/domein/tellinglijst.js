@@ -56,26 +56,37 @@ export async function leesTellingExcel(db, buffer) {
   const ws = wb.worksheets[0];
   if (!ws) throw new DomeinFout('Het Excel-bestand heeft geen werkblad.');
   const tekst = v => String(v?.result ?? v?.text ?? v ?? '').trim();
-  let kop = null, idK = null, telK = null;
+  let kop = null, idK = null, telK = null, openK = null;   // 31-12: kolommen op naam (mogen verschoven zijn); Rollen open optioneel
   for (let r = 1; r <= Math.min(10, ws.rowCount) && !kop; r++) {
     ws.getRow(r).eachCell((c, k) => {
       const t = tekst(c.value).toLowerCase();
       if (t === 'id') idK = k;
       if (t === 'geteld') telK = k;
+      if (t === 'rollen open') openK = k;
     });
-    if (idK && telK) kop = r; else { idK = null; telK = null; }
+    if (idK && telK) kop = r; else { idK = null; telK = null; openK = null; }
   }
   if (!kop) throw new DomeinFout('Kolommen "ID" en "Geteld" niet gevonden. Gebruik de lijst uit "Tellingslijst (Excel)".');
-  const bestaat = db.prepare(`SELECT 1 FROM artikelen WHERE id = ? AND type != 'dienst'`);
-  const uit = [], fouten = [];
+  const bestaat = db.prepare(`SELECT type, rollen_open FROM artikelen WHERE id = ? AND type != 'dienst'`);
+  const uit = [], fouten = [], open = [];
   for (let r = kop + 1; r <= ws.rowCount; r++) {
     const row = ws.getRow(r);
     const idT = tekst(row.getCell(idK).value), telT = tekst(row.getCell(telK).value);
-    if (!idT || telT === '') continue;
-    const id = Number(idT), n = Number(telT.replace(',', '.'));
-    if (!Number.isInteger(id) || !bestaat.get(id)) { fouten.push(`rij ${r}: onbekend artikel (ID ${idT})`); continue; }
+    const openT = openK ? tekst(row.getCell(openK).value) : '';
+    if (!idT || (telT === '' && openT === '')) continue;
+    const id = Number(idT);
+    const art = Number.isInteger(id) ? bestaat.get(id) : null;
+    if (!art) { fouten.push(`rij ${r}: onbekend artikel (ID ${idT})`); continue; }
+    // rollen open (filament): enkel als het verschilt van wat het ERP nu weet
+    if (openT !== '' && art.type === 'filament') {
+      const o = Number(openT.replace(',', '.'));
+      if (!Number.isInteger(o) || o < 0) fouten.push(`rij ${r}: rollen open "${openT}" is geen geheel getal`);
+      else if (o !== (art.rollen_open || 0)) open.push({ artikel_id: id, rollen_open: o });
+    }
+    if (telT === '') continue;
+    const n = Number(telT.replace(',', '.'));
     if (!Number.isFinite(n) || n < 0) { fouten.push(`rij ${r}: "${telT}" is geen geldig aantal`); continue; }
     uit.push({ artikel_id: id, geteld: n });
   }
-  return { regels: uit, fouten };
+  return { regels: uit, open, fouten };
 }
