@@ -96,12 +96,19 @@ export default function AankoopFormulier() {
     try { await api.delete(`/inkoop/aankopen/${id}`); zetVuil(false); melding('Aankoop verwijderd.'); navigeer('/inkoop/aankopen'); }
     catch (e) { melding(e.message, 'fout'); }
   }
-  async function actie(pad, tekst, vraag) {
+  async function actie(pad, tekst, vraag, daarna) {
     if (vuil) { melding('Sla eerst je wijzigingen op of verwerp ze.', 'fout'); return; }
     if (vraag && !await bevestig(vraag)) return;
-    try { await api.post(`/inkoop/aankopen/${id}/${pad}`); await herlaad(); setVersie(v => v + 1); melding(tekst); }
+    try { const na = await api.post(`/inkoop/aankopen/${id}/${pad}`); await herlaad(); setVersie(v => v + 1); if (!daarna?.(na)) melding(tekst); }
     catch (e) { melding(e.message, 'fout'); }
   }
+  // 31-12: oude factuur (zonder voorraad) toch in voorraad: meteen het ontvangvenster, of uitleg als er geen artikel op staat
+  const tochOntvangen = () => actie('heropenen', '', { titel: 'Toch in voorraad ontvangen?', tekst: `${ak.nummer} werd ingelezen zonder voorraad (de voorraad was al geteld). Heropenen om (een deel van) de regels toch in voorraad te ontvangen? Je kiest daarna zelf hoeveel.`, bevestigLabel: 'Heropenen', annuleerLabel: 'Terug' },
+    na => {
+      if (na?.regels?.some(r => r.openstaand > 0)) { setOntvangen(true); return true; }
+      melding('Heropend als concept. Op deze factuur staat geen artikel, enkel kosten: zet de juiste regel bij Soort op "Artikel", kies het artikel en sla op. Daarna "Direct ontvangen".');
+      return true;
+    });
   function startOntvangen() {
     if (vuil) { melding('Sla eerst je wijzigingen op of verwerp ze.', 'fout'); return; }
     if (!ak.leverancier_id) { melding('Kies eerst een leverancier en sla op.', 'fout'); return; }
@@ -126,7 +133,9 @@ export default function AankoopFormulier() {
     </>,
     deels: <button type="button" className="btn primary" onClick={startOntvangen}>Rest ontvangen</button>,
     ontvangen: null,
-    afgesloten: <button type="button" className="btn ghost" title="Oude factuur, ingelezen zonder voorraad. Heropenen = de regels toch nog in voorraad kunnen ontvangen." onClick={() => actie('heropenen', 'Heropend: de regels kunnen ontvangen worden.', { titel: 'Toch ontvangen?', tekst: `${ak.nummer} werd ingelezen zonder voorraad (de voorraad was al geteld). Heropenen om de regels toch nog in voorraad te ontvangen?`, bevestigLabel: 'Heropenen', annuleerLabel: 'Terug' })}>Toch ontvangen…</button>,
+    afgesloten: ak?.zonder_voorraad
+      ? <button type="button" className="btn" title="Oude factuur, ingelezen zonder voorraad. Heropenen = de regels toch nog (deels) in voorraad ontvangen." onClick={tochOntvangen}>Toch in voorraad ontvangen…</button>
+      : <button type="button" className="btn ghost" title="Enkel kosten, niets te ontvangen. Heropenen = terug naar concept om de regels aan te passen (bv. een regel als artikel)." onClick={() => actie('heropenen', 'Terug naar concept: pas de regels aan en sla op.', { titel: 'Heropenen?', tekst: `${ak.nummer} terug naar concept om de regels aan te passen?`, bevestigLabel: 'Heropenen', annuleerLabel: 'Terug' })}>Heropenen om aan te passen…</button>,
     geannuleerd: <button type="button" className="btn" onClick={() => actie('heropenen', 'Aankoop heropend.')}>Heropenen</button>,
   })[status];
 
@@ -171,7 +180,7 @@ export default function AankoopFormulier() {
               </Veld>
             </div>
             <div>
-              <Veld label="Status">{nieuw ? <span className="sub">Concept</span> : <AankoopStatus status={status} />}</Veld>
+              <Veld label="Status">{nieuw ? <span className="sub">Concept</span> : <AankoopStatus status={status} zonderVoorraad={!!ak?.zonder_voorraad} />}</Veld>
               {!nieuw && <Veld label="Besteld op"><span className="num">{ak.besteld_op ? datum(ak.besteld_op) : '—'}</span></Veld>}
               <Veld label="Totaal"><b className="num">{euro(totaal)}</b> <span className="sub">incl. btw</span></Veld>
             </div>

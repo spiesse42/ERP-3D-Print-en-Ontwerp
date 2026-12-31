@@ -295,3 +295,26 @@ test('verpakking: 3 dozen van 100 → 300 stuks in voorraad; aankopen per artike
   const fil = getDb().prepare("SELECT id FROM artikelen WHERE type = 'filament' LIMIT 1").get();
   if (fil) fout(await vraag('POST', `/voorraad/artikelen/${fil.id}/verpakking`, { stuks: 10 }), /enkel bij een artikel/);
 });
+
+test('toch ontvangen: oude factuur zonder voorraad, ook als het onderdeel als kost gelezen werd', async () => {
+  const seg = ok(await vraag('POST', '/voorraad/artikelen', { type: 'artikel', naam: 'Segment test', wordt_gekocht: true }), 201).id;
+  // met een artikelregel: heropenen → besteld, ontvangen kan
+  let r = ok(await vraag('POST', '/inkoop/aankopen', { leverancier_id: action, regels: [{ soort: 'artikel', artikel_id: seg, aantal: 3, prijs_per_eenheid: 2 }] }), 201);
+  ok(await vraag('POST', `/inkoop/aankopen/${r.id}/bestellen`));
+  getDb().prepare('UPDATE aankopen SET zonder_voorraad = 1 WHERE id = ?').run(r.id);
+  assert.equal(ok(await vraag('GET', `/inkoop/aankopen/${r.id}`)).status, 'afgesloten');
+  let a = ok(await vraag('POST', `/inkoop/aankopen/${r.id}/heropenen`));
+  assert.deepEqual([a.status, a.regels[0].openstaand], ['besteld', 3]);
+  ok(await vraag('POST', `/inkoop/aankopen/${r.id}/ontvangen`, { lijnen: [{ regel_id: a.regels[0].id, aantal: 3 }] }));
+  assert.equal(ok(await vraag('GET', `/voorraad/artikelen/${seg}`)).voorraad, 3);
+  // enkel een kostregel: heropenen → concept, regel wordt artikel, daarna direct ontvangen
+  r = ok(await vraag('POST', '/inkoop/aankopen', { leverancier_id: action, regels: [{ soort: 'kost', omschrijving: 'Segment 3 stuks', aantal: 3, prijs_per_eenheid: 2 }] }), 201);
+  ok(await vraag('POST', `/inkoop/aankopen/${r.id}/bestellen`));
+  getDb().prepare('UPDATE aankopen SET zonder_voorraad = 1 WHERE id = ?').run(r.id);
+  a = ok(await vraag('POST', `/inkoop/aankopen/${r.id}/heropenen`));
+  assert.equal(a.status, 'concept', 'geen artikel op de factuur → concept om aan te passen');
+  a = ok(await vraag('PUT', `/inkoop/aankopen/${r.id}`, { leverancier_id: action, regels: [{ id: a.regels[0].id, soort: 'artikel', artikel_id: seg, aantal: 3, prijs_per_eenheid: 2 }] }));
+  assert.equal(a.regels[0].openstaand, 3);
+  ok(await vraag('POST', `/inkoop/aankopen/${r.id}/ontvangen`, { lijnen: [{ regel_id: a.regels[0].id, aantal: 3 }] }));
+  assert.equal(ok(await vraag('GET', `/voorraad/artikelen/${seg}`)).voorraad, 6);
+});

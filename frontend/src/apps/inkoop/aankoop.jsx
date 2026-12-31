@@ -10,7 +10,8 @@ export const STATUS = {
 export const STAPPEN = ['Concept', 'Besteld', 'Deels ontvangen', 'Ontvangen'];
 export const STAP_INDEX = { concept: 0, besteld: 1, deels: 2, ontvangen: 3, afgesloten: 3 };
 
-export function AankoopStatus({ status }) {
+export function AankoopStatus({ status, zonderVoorraad = null }) {
   const [k, l] = STATUS[status] || STATUS.concept;
-  return <span className={`badge ${k}`}>{l}</span>;
+  // 31-12: afgesloten zonder "zonder voorraad" = enkel kosten (niets te ontvangen)
+  return <span className={`badge ${k}`}>{status === 'afgesloten' && zonderVoorraad === false ? 'Afgesloten (enkel kosten)' : l}</span>;
 }
