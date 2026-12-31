@@ -2,7 +2,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import ExcelJS from 'exceljs';
-import { initDb, sluitDb } from '../db/index.js';
+import { initDb, sluitDb, getDb } from '../db/index.js';
 import { maakApp } from '../app.js';
 
 let server, basis;
@@ -45,4 +45,29 @@ test('T1. export: ID, Systeem, lege kolom Geteld, waarde; inlezen geeft de ingev
   const fd2 = new FormData();
   fd2.append('bestand', new Blob(['hallo']), 'x.xlsx');
   assert.match((await (await fetch(`${basis}/voorraad/telling/inlezen`, { method: 'POST', body: fd2 })).json()).error, /geen geldig Excel/);
+});
+
+test('T2. kolommen verschoven (op naam gezocht) en Rollen open mee inlezen', async () => {
+  const db = getDb();
+  const ins = (s, ...p) => Number(db.prepare(s).run(...p).lastInsertRowid);
+  const merk = ins("INSERT INTO filament_merken (naam) VALUES ('Testmerk')");
+  const mat = ins("INSERT INTO filament_materialen (naam) VALUES ('Testmat')");
+  const ft = ins('INSERT INTO filament_types (merk_id, materiaal_id, verkoopprijs_per_kg) VALUES (?,?,25)', merk, mat);
+  const kl = ins("INSERT INTO filament_kleuren (naam, hex) VALUES ('Testkleur', '#123456')");
+  const fil = ins(`INSERT INTO artikelen (type, wordt_gekocht, filament_type_id, kleur_id, eenheid) VALUES ('filament', 1, ?, ?, 'rollen')`, ft, kl);
+  const bout = (await json('POST', '/voorraad/artikelen', { type: 'artikel', naam: 'Bout', wordt_gekocht: true })).data.id;
+  // zelf gemaakte lijst met een andere volgorde: Rollen open naast Geteld
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('Telling');
+  ws.addRow(['Voorraadtelling']); ws.addRow(['uitleg']);
+  ws.addRow(['ID', 'Artikel', 'Systeem', 'Geteld', 'Rollen open', 'Verschil']);
+  ws.addRow([fil, 'Filament', 0, 3, 2, null]);
+  ws.addRow([bout, 'Bout', 0, 7, 1, null]);       // rollen open bij een artikel: genegeerd
+  ws.addRow([fil + 999, 'Weg', 0, '', '', null]);  // leeg: overgeslagen
+  const fd = new FormData();
+  fd.append('bestand', new Blob([await wb.xlsx.writeBuffer()]), 'telling.xlsx');
+  const r = await (await fetch(`${basis}/voorraad/telling/inlezen`, { method: 'POST', body: fd })).json();
+  assert.deepEqual(r.regels, [{ artikel_id: fil, geteld: 3 }, { artikel_id: bout, geteld: 7 }]);
+  assert.deepEqual(r.open, [{ artikel_id: fil, rollen_open: 2 }]);
+  assert.deepEqual(r.fouten, []);
 });
