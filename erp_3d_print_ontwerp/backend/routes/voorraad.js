@@ -13,7 +13,7 @@ import { kostPerKg } from '../productie/kost.js';
 import { kostVanArtikel } from './producten.js';
 import multer from 'multer';
 import { tellingExcel, leesTellingExcel } from '../domein/tellinglijst.js';
-import { startoverzicht } from '../domein/startoverzicht.js';
+import { startoverzicht, artikelenUitKostregels } from '../domein/startoverzicht.js';
 import { aankopenVanArtikel, zetVerpakking } from '../domein/verpakking.js';
 
 const r = Router();
@@ -413,6 +413,11 @@ r.get('/telling/gekocht', metFouten((req, res) => {
 
 // 24-12: startoverzicht — voorraad per post + controlelijst
 r.get('/startoverzicht', metFouten((req, res) => res.json(startoverzicht(getDb(), { datum: req.query.datum, open_pct: req.query.open_pct ?? 50 }))));
+// 31-12: kostregels in een voorraadpost omzetten naar artikels in voorraad (alles of niets)
+r.post('/startoverzicht/artikelen-maken', metFouten((req, res) => {
+  const db = getDb();
+  res.json({ verslag: db.transaction(() => artikelenUitKostregels(db, req.body?.regel_ids))() });
+}));
 // 23-11: tellingslijst als Excel (afdrukken of invullen) en terug inlezen
 r.get('/telling.xlsx', async (req, res) => {
   try {

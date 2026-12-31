@@ -16,8 +16,20 @@
 //      (bv. "300 sleutelringen" als kost): hoort het als artikel in voorraad?
 import { berekenVoorraadlijst } from './voorraadlijst.js';
 import { verdachtePrijzen } from './filamentcatalogus.js';
+import { DomeinFout } from './hulp.js';
+import { maakArtikel } from './artikelen.js';
+import { boekIn } from './voorraad.js';
+import { werkPrijzenBij } from './aankopen.js';
+import { logGebeurtenis } from './historiek.js';
 
 const r2 = v => Math.round((v || 0) * 100) / 100;
+const r4 = v => Math.round(v * 10000) / 10000;
+
+// Zelfde voorwaarden als controle 5 hieronder: enkel regels die daar staan.
+const KOSTREGEL_IN_VOORRAADPOST = `FROM aankoop_regels r JOIN aankopen a ON a.id = r.aankoop_id JOIN aankoop_categorieen c ON c.id = r.categorie_id
+    LEFT JOIN leveranciers l ON l.id = a.leverancier_id
+    WHERE r.artikel_id IS NULL AND r.plaatshouder_materiaal_id IS NULL AND c.telt_als = 'voorraad' AND c.sleutel <> 'filament'
+      AND a.geannuleerd_op IS NULL AND a.besteld_op IS NOT NULL`;
 
 export function startoverzicht(db, { datum = null, open_pct = 50 } = {}) {
   const d = /^\d{4}-\d{2}-\d{2}$/.test(datum || '') ? datum : new Date().toISOString().slice(0, 10);
@@ -41,10 +53,7 @@ export function startoverzicht(db, { datum = null, open_pct = 50 } = {}) {
   // gekocht als kost in een voorraadpost, zonder artikel
   const gekochtNiet = db.prepare(`SELECT r.id, r.aankoop_id, a.nummer, a.datum, l.naam AS leverancier, r.omschrijving, r.aantal,
       ROUND(r.aantal * COALESCE(r.prijs_per_eenheid, 0), 2) AS bedrag, r.prijs_per_eenheid, c.naam AS post
-    FROM aankoop_regels r JOIN aankopen a ON a.id = r.aankoop_id JOIN aankoop_categorieen c ON c.id = r.categorie_id
-    LEFT JOIN leveranciers l ON l.id = a.leverancier_id
-    WHERE r.artikel_id IS NULL AND r.plaatshouder_materiaal_id IS NULL AND c.telt_als = 'voorraad' AND c.sleutel <> 'filament'
-      AND a.geannuleerd_op IS NULL AND a.besteld_op IS NOT NULL
+    ${KOSTREGEL_IN_VOORRAADPOST}
     ORDER BY a.datum DESC, r.id`).all();
 
   const controles = {
@@ -62,4 +71,46 @@ export function startoverzicht(db, { datum = null, open_pct = 50 } = {}) {
     posten: [...posten.values()].sort((a, b) => (a.naam === 'Filament' ? -1 : b.naam === 'Filament' ? 1 : a.naam === 'Zonder post' ? 1 : b.naam === 'Zonder post' ? -1 : b.waarde - a.waarde)),
     regels, controles, nog_te_doen: open, klaar: open === 0,
   };
+}
+
+// 31-12: "Artikel maken" vanuit controle 5. Per gekozen kostregel:
+// - een artikel met de omschrijving van de factuur (bestaat er al een artikel
+//   met die naam, dan dat), zonder eigen categorie: de post volgt uit de
+//   aankoopcategorie van de regel;
+// - de regel aan dat artikel koppelen (van kost naar artikel);
+// - het gekochte aantal als partij inboeken op de factuurdatum, aan de prijs
+//   van de factuur (per stuk bij verpakkingen), zodat het meteen meetelt.
+// Wat er intussen verbruikt is, zet de voorraadtelling recht.
+// De oproeper zet er een transactie rond (alles of niets).
+export function artikelenUitKostregels(db, regelIds) {
+  const ids = [...new Set((Array.isArray(regelIds) ? regelIds : []).map(Number))];
+  if (!ids.length || ids.some(i => !Number.isInteger(i) || i <= 0)) throw new DomeinFout('Kies minstens één regel');
+  const lees = db.prepare(`SELECT r.*, a.nummer, a.datum, a.leverancier_id ${KOSTREGEL_IN_VOORRAADPOST} AND r.id = ?`);
+  const zoekNaam = db.prepare(`SELECT id, type FROM artikelen WHERE naam = ? COLLATE NOCASE AND type <> 'filament'`);
+  const koppel = db.prepare('UPDATE aankoop_regels SET artikel_id = ?, kost_soort = NULL WHERE id = ?');
+  const verslag = [];
+  for (const id of ids) {
+    const r = lees.get(id);
+    if (!r) throw new DomeinFout('Een gekozen regel staat niet (meer) in de lijst. Vernieuw de pagina en probeer opnieuw.');
+    const naam = String(r.omschrijving || '').replace(/\s+/g, ' ').trim();
+    if (!naam) throw new DomeinFout(`Een regel van ${r.nummer} heeft geen omschrijving`);
+    const bestaand = zoekNaam.get(naam);
+    if (bestaand && bestaand.type !== 'artikel') throw new DomeinFout(`"${naam}" bestaat al als dienst. Hernoem die of de regel eerst.`);
+    const artikelId = bestaand ? bestaand.id : maakArtikel(db, {
+      type: 'artikel', wordt_gekocht: 1, wordt_verkocht: 0, zelf_geprint: 0, categorie_id: null, naam,
+      filament_type_id: null, kleur_id: null, rol_g: null, eenheid: 'stuks',
+      verkoopprijs: null, inkoopprijs: null, marge_pct: null, productieprijs: null, vaste_prijs: 0,
+      min_voorraad: null, max_voorraad: null, locatie: null, notities: null, boekhouding: null,
+    }, `Aangemaakt uit een kostregel van ${r.nummer} (startoverzicht)`);
+    koppel.run(artikelId, r.id);
+    const f = r.per_verpakking > 0 ? r.per_verpakking : 1;
+    const prijs = r.prijs_per_eenheid == null ? null : r4(r.prijs_per_eenheid / f);
+    boekIn(db, { artikelId, aantal: r4(r.aantal * f), prijs, datum: /^\d{4}-\d{2}-\d{2}$/.test(r.datum || '') ? r.datum : null,
+      reden: 'ontvangst', aankoopRegelId: r.id, bronType: 'aankoop', bronId: r.aankoop_id, notitie: `${r.nummer} (van kost naar voorraad)` });
+    if (r.leverancier_id) werkPrijzenBij(db, artikelId, r.leverancier_id, r.prijs_per_eenheid, f);
+    logGebeurtenis(db, 'artikel', artikelId, 'voorraad', `+${String(r4(r.aantal * f)).replace('.', ',')} uit ${r.nummer}: kostregel omgezet naar artikel`);
+    logGebeurtenis(db, 'aankoop', r.aankoop_id, 'gewijzigd', `Kostregel "${naam}" omgezet naar artikel en in voorraad geboekt`);
+    verslag.push({ regel_id: r.id, artikel_id: artikelId, naam, nieuw: !bestaand, aantal: r4(r.aantal * f) });
+  }
+  return verslag;
 }
