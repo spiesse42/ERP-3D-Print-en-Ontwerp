@@ -8,6 +8,9 @@ import { ArtikelNaam, Kleurstaal } from './ArtikelenLijst.jsx';
 import { eenheid } from './artikel.js';
 import { useKolomFilter, KolomFilterBalk } from '../../components/KolomFilter.jsx';
 
+// 31-12: open / in gebruik bijhouden bij filament, en bij artikels met "Aangebroken bijhouden" (tape, folie, …)
+const heeftOpen = a => a.type === 'filament' || !!a.open_bijhouden;
+
 // Voorraadtelling (Odoo: "Physical Inventory"): tel wat er ligt, vul het
 // getelde aantal in, en boek alle verschillen in één keer als correctie.
 // Leeg laten = niet geteld = niets veranderen.
@@ -56,7 +59,7 @@ export default function Voorraadtelling() {
       { id: 'systeem', kop: 'Systeem', getal: true, waarde: a => a.voorraad },
       { id: 'geteld', kop: 'Geteld', getal: true, waarde: a => getal(geteld[a.id]) },
       { id: 'verschil', kop: 'Verschil', getal: true, waarde: a => { const g = getal(geteld[a.id]); return g === null ? null : Math.round((g - a.voorraad) * 1e4) / 1e4; } },
-      { id: 'open', kop: 'Open', getal: true, waarde: a => (a.type === 'filament' ? (a.rollen_open || 0) : null) },
+      { id: 'open', kop: 'Open', getal: true, waarde: a => (heeftOpen(a) ? (a.rollen_open || 0) : null) },
     ];
   }, [geteld, gekocht]);
   const kf = useKolomFilter(basis, kfKolommen, 'voorraad-telling');
@@ -149,7 +152,7 @@ export default function Voorraadtelling() {
                   <span className="art">{a.type === 'filament'
                     ? <span className="artnaam"><Kleurstaal hex={a.kleur_hex} /><b>{kf.gesorteerd && a.merk ? `${a.merk} · ` : ''}{a.materiaal} · {a.kleur}</b></span>
                     : <ArtikelNaam a={a} />}
-                    <span className="sub">{[a.categorie, a.locatie, a.type === 'filament' && a.rollen_open > 0 && a.rol_open_op ? `${a.rollen_open} open sinds ${datum(a.rol_open_op)}` : null].filter(Boolean).join(' · ') || ' '}</span>
+                    <span className="sub">{[a.categorie, a.locatie, heeftOpen(a) && a.rollen_open > 0 && a.rol_open_op ? `${a.rollen_open} open sinds ${datum(a.rol_open_op)}` : null].filter(Boolean).join(' · ') || ' '}</span>
                     {(() => {   // 24-12: gekocht en (na het tellen) verbruikt
                       const k = gekocht?.[a.id];
                       if (!k) return null;
@@ -165,7 +168,7 @@ export default function Voorraadtelling() {
                       value={geteld[a.id] ?? ''} onChange={e => setGeteld(g => ({ ...g, [a.id]: e.target.value }))} />
                   </span>
                   <span className={`r num vs ${v > 0 ? 'plus' : v < 0 ? 'min' : ''}`}>{v === null || fout2 ? '' : v === 0 ? '✓' : `${v > 0 ? '+' : '−'}${aantal(Math.abs(v))}`}</span>
-                  <span className="c">{a.type === 'filament' && <input className={`inp num${openFout.includes(a) ? ' fout' : openGewijzigd.includes(a) ? ' gewijzigd' : ''}`} inputMode="numeric" aria-label={`Rollen open: ${a.weergave}`} placeholder="0"
+                  <span className="c">{heeftOpen(a) && <input className={`inp num${openFout.includes(a) ? ' fout' : openGewijzigd.includes(a) ? ' gewijzigd' : ''}`} inputMode="numeric" aria-label={`Open: ${a.weergave}`} placeholder="0"
                     value={a.id in open ? open[a.id] : (a.rollen_open || '')} onChange={e => setOpen(o => ({ ...o, [a.id]: e.target.value }))} />}</span>
                 </div>
               );

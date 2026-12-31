@@ -8,6 +8,12 @@ export function vinkjesTekst(a) {
   return [a.wordt_gekocht && 'gekocht', a.zelf_geprint && 'zelf geprint', a.wordt_verkocht && 'verkocht'].filter(Boolean).join(' · ');
 }
 
+// 31-12: zelfde voorstel als de backend (domein/artikelen.js → lijktOpenTeGaan):
+// artikels die per rol/verpakking aangebroken worden (tape, folie, …).
+const OPEN_WOORDEN = /(tape|plakband|folie|bubbelfilm|bubbelpapier|luchtkussen|stretchfilm|krimpfolie|inpakpapier|cadeaupapier|kraftpapier|\blint\b|\btouw\b|\bgaren\b|\brol(len)?\b)/i;
+const NIET_OPEN = /(draagtas|\btas(sen)?\b|zak(je|jes|ken)?\b|envelop|\bdoos|dozen|houder|dispenser)/i;
+export const lijktOpenTeGaan = naam => OPEN_WOORDEN.test(String(naam || '')) && !NIET_OPEN.test(String(naam || ''));
+
 export const LEGE_REGEL = { leverancier_id: '', productcode: '', omschrijving: '', laatste_prijs: '', levertijd_dagen: '', voorkeur: false };
 
 export function naarFormulier(a, type = 'artikel') {
@@ -17,6 +23,7 @@ export function naarFormulier(a, type = 'artikel') {
       categorie_id: '', naam: '', filament_type_id: '', kleur_id: '', rol_g: '', eenheid: type === 'filament' ? 'rollen' : 'stuks',
       verkoopprijs: '', inkoopprijs: '', marge_pct: '', productieprijs: '', vaste_prijs: false,
       min_voorraad: '', max_voorraad: '', locatie: '', notities: '', boekhouding: '', leveranciers: [],
+      open_bijhouden: null,   // null = voorstel op basis van de naam
     };
   }
   const s = v => (v == null ? '' : String(v));
@@ -28,6 +35,7 @@ export function naarFormulier(a, type = 'artikel') {
     productieprijs: naarInvoer(a.productieprijs), vaste_prijs: !!a.vaste_prijs,
     min_voorraad: naarInvoer(a.min_voorraad), max_voorraad: naarInvoer(a.max_voorraad),
     locatie: a.locatie || '', notities: a.notities || '', boekhouding: a.boekhouding || '',
+    open_bijhouden: !!a.open_bijhouden,
     leveranciers: (a.leveranciers || []).map(l => ({
       leverancier_id: s(l.leverancier_id), productcode: l.productcode || '', omschrijving: l.omschrijving || '',
       laatste_prijs: naarInvoer(l.laatste_prijs), levertijd_dagen: s(l.levertijd_dagen), voorkeur: !!l.voorkeur,
@@ -37,8 +45,11 @@ export function naarFormulier(a, type = 'artikel') {
 
 // Formulier → body voor de API (komma's mogen, de backend leest die).
 export function naarBody(f) {
-  return { ...f, leveranciers: f.leveranciers.filter(l => l.leverancier_id) };
+  return { ...f, open_bijhouden: openBijhouden(f), leveranciers: f.leveranciers.filter(l => l.leverancier_id) };
 }
+
+// Aangebroken bijhouden: zelf gekozen, anders het voorstel op basis van de naam.
+export const openBijhouden = f => (f.type === 'artikel' ? (f.open_bijhouden ?? lijktOpenTeGaan(f.naam)) : false);
 
 // Voorstel verkoopprijs = inkoopprijs × (1 + marge%).
 export function voorstelVerkoopprijs(inkoop, marge) {

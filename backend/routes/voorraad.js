@@ -86,6 +86,7 @@ const LABELS = {
   gekocht: 'Wordt gekocht', verkocht: 'Wordt verkocht', zelf: 'Printen we zelf', eenheid: 'Eenheid',
   verkoopprijs: 'Verkoopprijs', inkoopprijs: 'Inkoopprijs', marge_pct: 'Marge %', productieprijs: 'Productieprijs',
   vast: 'Vaste prijs', min_voorraad: 'Minimum', max_voorraad: 'Maximum', locatie: 'Locatie', notities: 'Notities',
+  open: 'Aangebroken bijhouden',
 };
 function voorHistoriek(db, a) {
   const paden = categoriePaden(db);
@@ -95,7 +96,7 @@ function voorHistoriek(db, a) {
   const jn = v => (v ? 'ja' : 'nee');
   return {
     ...a, prijsgroep: pg, kleur, categorie: a.categorie_id ? paden.get(a.categorie_id) : null,
-    gekocht: jn(a.wordt_gekocht), verkocht: jn(a.wordt_verkocht), zelf: jn(a.zelf_geprint), vast: jn(a.vaste_prijs),
+    gekocht: jn(a.wordt_gekocht), verkocht: jn(a.wordt_verkocht), zelf: jn(a.zelf_geprint), vast: jn(a.vaste_prijs), open: jn(a.open_bijhouden),
   };
 }
 
@@ -133,6 +134,8 @@ r.put('/artikelen/:id', metFouten((req, res) => {
   const oud = db.prepare('SELECT * FROM artikelen WHERE id = ?').get(id);
   if (!oud) return res.status(404).json({ error: 'Artikel niet gevonden' });
   const a = normaliseerRol(db, leesArtikelInvoer(req.body));
+  // 31-12: niet meegestuurd = ongewijzigd (geen nieuw voorstel op basis van de naam)
+  if (req.body.open_bijhouden === undefined && a.type === 'artikel') a.open_bijhouden = oud.open_bijhouden ? 1 : 0;
   const lev = leesLeveranciersInvoer(req.body.leveranciers);
   if (a.type !== oud.type) {
     const gebruikt = db.prepare('SELECT (SELECT COUNT(*) FROM voorraad_mutaties WHERE artikel_id = ?) + (SELECT COUNT(*) FROM aankoop_regels WHERE artikel_id = ?) n').get(id, id).n;
@@ -140,6 +143,8 @@ r.put('/artikelen/:id', metFouten((req, res) => {
   }
   db.transaction(() => {
     db.prepare(`UPDATE artikelen SET ${KOLOMMEN.map(k => `${k} = ?`).join(', ')} WHERE id = ?`).run(...KOLOMMEN.map(k => a[k]), id);
+    // uitgevinkt: geen open rollen meer bijhouden
+    if (a.type !== 'filament' && !a.open_bijhouden) db.prepare('UPDATE artikelen SET rollen_open = 0, rol_open_op = NULL WHERE id = ?').run(id);
     const levGewijzigd = bewaarLeveranciers(db, id, lev);
     let tekst = beschrijfWijzigingen(voorHistoriek(db, oud), voorHistoriek(db, a), LABELS);
     if (levGewijzigd) tekst = [tekst, 'Leveranciersgegevens gewijzigd'].filter(Boolean).join('; ');
@@ -155,9 +160,10 @@ r.put('/artikelen/:id', metFouten((req, res) => {
 // 23-12: aantal rollen open / in gebruik (Voorraadtelling). Gecontroleerd
 // tegen de voorraad op dat moment (bij de telling: NA het inboeken).
 function zetRollenOpen(db, artikelId, aantal) {
-  const a = db.prepare('SELECT id, type, rollen_open FROM artikelen WHERE id = ?').get(Number(artikelId));
+  const a = db.prepare('SELECT id, type, rollen_open, open_bijhouden FROM artikelen WHERE id = ?').get(Number(artikelId));
   if (!a) throw new DomeinFout('Artikel niet gevonden');
-  if (a.type !== 'filament') throw new DomeinFout('Rollen open: enkel bij filament.');
+  // 31-12: ook artikels met "aangebroken bijhouden" (tape, folie, …)
+  if (a.type !== 'filament' && !a.open_bijhouden) throw new DomeinFout('Open / in gebruik: enkel bij filament of bij een artikel met "Aangebroken bijhouden" aangevinkt.');
   const t = String(aantal ?? '').trim();
   const n = t === '' ? 0 : Number(t.replace(',', '.'));
   if (!Number.isInteger(n) || n < 0) throw new DomeinFout('Aantal open rollen: een geheel getal (0 of meer).');

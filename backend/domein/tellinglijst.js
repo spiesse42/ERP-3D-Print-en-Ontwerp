@@ -8,7 +8,7 @@ import ExcelJS from 'exceljs';
 import { DomeinFout } from './hulp.js';
 import { leesArtikelen } from './artikelen.js';
 
-const KOP = ['ID', 'Artikel', 'Soort', 'Categorie', 'Locatie', 'Eenheid', 'Systeem', 'Geteld', 'Verschil', 'Waarde (€)', 'Rollen open'];
+const KOP = ['ID', 'Artikel', 'Soort', 'Categorie', 'Locatie', 'Eenheid', 'Systeem', 'Geteld', 'Verschil', 'Waarde (€)', 'Rollen open'];   // 31-12: ook aangebroken rollen/verpakkingen van artikels
 
 export async function tellingExcel(db, { datum }) {
   const waarde = db.prepare(`SELECT SUM(aantal_resterend * prijs_per_eenheid) w FROM voorraad_partijen WHERE artikel_id = ? AND aantal_resterend > 0 AND prijs_per_eenheid IS NOT NULL`);
@@ -33,7 +33,7 @@ export async function tellingExcel(db, { datum }) {
     const r = 4 + i;
     const w = waarde.get(a.id)?.w;
     ws.getRow(r).values = [a.id, a.weergave, a.type === 'filament' ? 'Filament' : 'Artikel', a.categorie || '', a.locatie || '', a.eenheid || 'stuk',
-      Math.round(Number(a.voorraad || 0) * 1000) / 1000, null, { formula: `IF(H${r}="","",H${r}-G${r})` }, w == null ? null : Math.round(w * 100) / 100, a.type === 'filament' ? (a.rollen_open || 0) : null];
+      Math.round(Number(a.voorraad || 0) * 1000) / 1000, null, { formula: `IF(H${r}="","",H${r}-G${r})` }, w == null ? null : Math.round(w * 100) / 100, a.type === 'filament' || a.open_bijhouden ? (a.rollen_open || 0) : null];
     ws.getCell(`H${r}`).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF6CC' } };
     ws.getCell(`H${r}`).border = { bottom: { style: 'thin', color: { argb: 'FFBBBBBB' } } };
     ws.getCell(`J${r}`).numFmt = '#,##0.00';
@@ -67,7 +67,7 @@ export async function leesTellingExcel(db, buffer) {
     if (idK && telK) kop = r; else { idK = null; telK = null; openK = null; }
   }
   if (!kop) throw new DomeinFout('Kolommen "ID" en "Geteld" niet gevonden. Gebruik de lijst uit "Tellingslijst (Excel)".');
-  const bestaat = db.prepare(`SELECT type, rollen_open FROM artikelen WHERE id = ? AND type != 'dienst'`);
+  const bestaat = db.prepare(`SELECT type, rollen_open, open_bijhouden FROM artikelen WHERE id = ? AND type != 'dienst'`);
   const uit = [], fouten = [], open = [];
   for (let r = kop + 1; r <= ws.rowCount; r++) {
     const row = ws.getRow(r);
@@ -77,8 +77,8 @@ export async function leesTellingExcel(db, buffer) {
     const id = Number(idT);
     const art = Number.isInteger(id) ? bestaat.get(id) : null;
     if (!art) { fouten.push(`rij ${r}: onbekend artikel (ID ${idT})`); continue; }
-    // rollen open (filament): enkel als het verschilt van wat het ERP nu weet
-    if (openT !== '' && art.type === 'filament') {
+    // rollen open (filament, of artikel met "aangebroken bijhouden"): enkel als het verschilt van wat het ERP nu weet
+    if (openT !== '' && (art.type === 'filament' || art.open_bijhouden)) {
       const o = Number(openT.replace(',', '.'));
       if (!Number.isInteger(o) || o < 0) fouten.push(`rij ${r}: rollen open "${openT}" is geen geheel getal`);
       else if (o !== (art.rollen_open || 0)) open.push({ artikel_id: id, rollen_open: o });

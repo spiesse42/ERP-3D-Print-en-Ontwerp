@@ -17,7 +17,7 @@
 import { berekenVoorraadlijst } from './voorraadlijst.js';
 import { verdachtePrijzen } from './filamentcatalogus.js';
 import { DomeinFout } from './hulp.js';
-import { maakArtikel } from './artikelen.js';
+import { maakArtikel, lijktOpenTeGaan } from './artikelen.js';
 import { boekIn } from './voorraad.js';
 import { werkPrijzenBij } from './aankopen.js';
 import { logGebeurtenis } from './historiek.js';
@@ -101,6 +101,7 @@ export function artikelenUitKostregels(db, regelIds) {
       filament_type_id: null, kleur_id: null, rol_g: null, eenheid: 'stuks',
       verkoopprijs: null, inkoopprijs: null, marge_pct: null, productieprijs: null, vaste_prijs: 0,
       min_voorraad: null, max_voorraad: null, locatie: null, notities: null, boekhouding: null,
+      open_bijhouden: lijktOpenTeGaan(naam) ? 1 : 0,
     }, `Aangemaakt uit een kostregel van ${r.nummer} (startoverzicht)`);
     koppel.run(artikelId, r.id);
     const f = r.per_verpakking > 0 ? r.per_verpakking : 1;
