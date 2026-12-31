@@ -71,7 +71,8 @@ export function berekenVoorraadlijst(db, { datum, open_pct = 50, uitgesloten = n
     const prijs = nMet > 1e-9 ? r4(metPrijs.reduce((s, x) => s + x.rest * x.prijs_per_eenheid, 0) / nMet) : null;
     const zonderPrijs = r4(aantal - nMet);
     const isFil = a.type === 'filament';
-    const openN = isFil ? Math.min(Math.max(0, Math.floor(Number(open[a.id] ?? a.rollen_open ?? 0)) || 0), Math.ceil(aantal - 1e-9)) : 0;
+    // 31-12: ook artikels met "aangebroken bijhouden" (tape, folie, …): open = aan een deel van de prijs
+    const openN = isFil || a.open_bijhouden ? Math.min(Math.max(0, Math.floor(Number(open[a.id] ?? a.rollen_open ?? 0)) || 0), Math.ceil(aantal - 1e-9)) : 0;
     const vol = r4(Math.max(0, aantal - openN));
     const waarde = prijs == null ? 0 : r2(vol * prijs + openN * prijs * pct / 100);
     // zelf gekozen: grondstof altijd mee, inventaris nooit (los van het vinkje van de post)
