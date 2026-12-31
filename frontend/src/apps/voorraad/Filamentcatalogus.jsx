@@ -7,6 +7,7 @@ import { Link } from '../../schil/Schil.jsx';
 import { Kleurbol } from '../../components/FilamentKeuze.jsx';
 import { aantal, euro, datum } from '../../lib/formaat.js';
 import PrijsInvullen from '../../components/PrijsInvullen.jsx';
+import { FilterTabel } from '../../components/KolomFilter.jsx';
 
 // 22-12: één beheerplek voor de filamentcatalogus. Merk · materiaal · soort
 // (zoals 3dfilamentprofiles.com: Anycubic · PLA · Matte) en kleuren als
@@ -136,52 +137,60 @@ function Bewerk({ lijst, x, data, onKlaar, onSluit }) {
 
 function Voorstel({ v }) { return v ? <span className="badge b-info" title="Voorstel">→ {typeof v === 'string' ? v : v.naam}</span> : null; }
 
+// 31-12: kolomfilters (zoals Excel)
+const klik = (onOpen, f = x => x) => x => ({ className: 'clk', tabIndex: 0, onClick: () => onOpen(f(x)), onKeyDown: e => { if (e.key === 'Enter') onOpen(f(x)); } });
+const telKol = (id, kop, veld) => ({ id, kop, getal: true, klasse: 'r num', waarde: x => x[veld] || 0, cel: x => r(x[veld]) });
+const KF_MERKEN = [
+  { id: 'naam', kop: 'Merk', waarde: m => m.naam, cel: m => <b>{m.naam}</b> },
+  { id: 'status', kop: 'Status', waarde: m => (m.voorstel ? 'voorstel' : !m.prijsgroepen ? 'ongebruikt' : null), cel: m => <><Voorstel v={m.voorstel} />{!m.prijsgroepen && <span className="badge b-neutral">ongebruikt</span>}</> },
+  telKol('prijsgroepen', 'Prijsgroepen', 'prijsgroepen'), telKol('artikelen', 'Artikelen', 'artikelen'), telKol('voorraad', 'Rollen', 'voorraad'),
+];
+const KF_MATERIALEN = [
+  { id: 'naam', kop: 'Naam', waarde: m => m.naam, cel: m => <b>{m.naam}</b> },
+  { id: 'basis', kop: 'Materiaal', waarde: m => m.basis || m.voorstel?.basis || null, cel: m => m.basis || <span className="sub">{m.voorstel?.basis || '?'}</span> },
+  { id: 'soort', kop: 'Soort', waarde: m => (m.nagekeken ? m.soort : m.voorstel?.soort) || null, cel: m => (m.nagekeken ? (m.soort || <span className="sub">—</span>) : <span className="sub">{m.voorstel?.soort || '—'}</span>) },
+  { id: 'status', kop: 'Status', waarde: m => (!m.nagekeken ? (m.voorstel && m.voorstel.naam !== m.naam ? 'voorstel' : 'na te kijken') : !m.prijsgroepen ? 'ongebruikt' : null),
+    cel: m => <>{!m.nagekeken && (m.voorstel && m.voorstel.naam !== m.naam ? <Voorstel v={m.voorstel} /> : <span className="badge b-warn">na te kijken</span>)}{!m.prijsgroepen && <span className="badge b-neutral">ongebruikt</span>}</> },
+  telKol('prijsgroepen', 'Prijsgroepen', 'prijsgroepen'), telKol('artikelen', 'Artikelen', 'artikelen'), telKol('voorraad', 'Rollen', 'voorraad'),
+];
+const KF_KLEUREN = [
+  { id: 'naam', kop: 'Kleur', waarde: k => k.naam, cel: k => <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}><Kleurbol hex={k.zonder_kleurcode ? null : k.hex} /><b>{k.naam}</b></span> },
+  { id: 'basis', kop: 'Nederlands', waarde: k => k.basis || k.voorstel?.basis || null, cel: k => k.basis || <span className="sub">{k.voorstel?.basis || '?'}</span> },
+  { id: 'officieel', kop: 'Officieel', waarde: k => (k.nagekeken ? k.officieel : k.voorstel?.officieel) || null, cel: k => (k.nagekeken ? (k.officieel || <span className="sub">—</span>) : <span className="sub">{k.voorstel?.officieel || '—'}</span>) },
+  { id: 'status', kop: 'Status', waarde: k => (!k.nagekeken ? (k.voorstel && k.voorstel.naam !== k.naam ? 'voorstel' : 'na te kijken') : k.zonder_kleurcode && k.artikelen ? 'geen kleurcode' : !k.artikelen ? 'ongebruikt' : null),
+    cel: k => <>{!k.nagekeken && (k.voorstel && k.voorstel.naam !== k.naam ? <Voorstel v={k.voorstel} /> : <span className="badge b-warn">na te kijken</span>)}
+      {k.zonder_kleurcode && !!k.artikelen && <span className="badge b-warn">geen kleurcode</span>}{!k.artikelen && <span className="badge b-neutral">ongebruikt</span>}</> },
+  telKol('artikelen', 'Artikelen', 'artikelen'), telKol('voorraad', 'Rollen', 'voorraad'),
+];
+const KF_GROEPEN = [
+  { id: 'merk', kop: 'Merk', waarde: t => t.merk, cel: t => <b>{t.merk}</b> },
+  { id: 'materiaal', kop: 'Materiaal', waarde: t => t.materiaal },
+  telKol('artikelen', 'Artikelen', 'artikelen'), telKol('voorraad', 'Rollen', 'voorraad'),
+];
+
 function Lijsten({ tab, data, onOpen, herlaad }) {
   if (tab === 'merken') return (
     <>
       <div className="fc-kop"><AlleVoorstellen lijst="merken" n={data.merken.filter(m => m.voorstel).length} onKlaar={herlaad} /></div>
-      <table className="mini"><thead><tr><th>Merk</th><th /><th className="r">Prijsgroepen</th><th className="r">Artikelen</th><th className="r">Rollen</th></tr></thead>
-        <tbody>{data.merken.map(m => (
-          <tr key={m.id} className="clk" tabIndex={0} onClick={() => onOpen(m)} onKeyDown={e => { if (e.key === 'Enter') onOpen(m); }}>
-            <td><b>{m.naam}</b></td><td><Voorstel v={m.voorstel} />{!m.prijsgroepen && <span className="badge b-neutral">ongebruikt</span>}</td>
-            <td className="r num">{r(m.prijsgroepen)}</td><td className="r num">{r(m.artikelen)}</td><td className="r num">{r(m.voorraad)}</td>
-          </tr>))}</tbody></table>
+      <FilterTabel rijen={data.merken} kolommen={KF_MERKEN} opslag="filament-merken" sleutel={m => m.id} rijProps={klik(onOpen)} />
     </>
   );
   if (tab === 'materialen') return (
     <>
       <div className="fc-kop"><AlleVoorstellen lijst="materialen" n={data.materialen.filter(m => m.voorstel).length} onKlaar={herlaad} /></div>
-      <table className="mini"><thead><tr><th>Naam</th><th>Materiaal</th><th>Soort</th><th /><th className="r">Prijsgroepen</th><th className="r">Artikelen</th><th className="r">Rollen</th></tr></thead>
-        <tbody>{data.materialen.map(m => (
-          <tr key={m.id} className="clk" tabIndex={0} onClick={() => onOpen(m)} onKeyDown={e => { if (e.key === 'Enter') onOpen(m); }}>
-            <td><b>{m.naam}</b></td><td>{m.basis || <span className="sub">{m.voorstel?.basis || '?'}</span>}</td><td>{m.nagekeken ? (m.soort || <span className="sub">—</span>) : <span className="sub">{m.voorstel?.soort || '—'}</span>}</td>
-            <td>{!m.nagekeken && (m.voorstel && m.voorstel.naam !== m.naam ? <Voorstel v={m.voorstel} /> : <span className="badge b-warn">na te kijken</span>)}{!m.prijsgroepen && <span className="badge b-neutral">ongebruikt</span>}</td>
-            <td className="r num">{r(m.prijsgroepen)}</td><td className="r num">{r(m.artikelen)}</td><td className="r num">{r(m.voorraad)}</td>
-          </tr>))}</tbody></table>
+      <FilterTabel rijen={data.materialen} kolommen={KF_MATERIALEN} opslag="filament-materialen" sleutel={m => m.id} rijProps={klik(onOpen)} />
     </>
   );
   if (tab === 'kleuren') return (
     <>
       <div className="fc-kop"><AlleVoorstellen lijst="kleuren" n={data.kleuren.filter(k => k.voorstel).length} onKlaar={herlaad} /></div>
-      <table className="mini"><thead><tr><th>Kleur</th><th>Nederlands</th><th>Officieel</th><th /><th className="r">Artikelen</th><th className="r">Rollen</th></tr></thead>
-        <tbody>{data.kleuren.map(k => (
-          <tr key={k.id} className="clk" tabIndex={0} onClick={() => onOpen(k)} onKeyDown={e => { if (e.key === 'Enter') onOpen(k); }}>
-            <td><span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}><Kleurbol hex={k.zonder_kleurcode ? null : k.hex} /><b>{k.naam}</b></span></td>
-            <td>{k.basis || <span className="sub">{k.voorstel?.basis || '?'}</span>}</td><td>{k.nagekeken ? (k.officieel || <span className="sub">—</span>) : <span className="sub">{k.voorstel?.officieel || '—'}</span>}</td>
-            <td>{!k.nagekeken && (k.voorstel && k.voorstel.naam !== k.naam ? <Voorstel v={k.voorstel} /> : <span className="badge b-warn">na te kijken</span>)}
-              {k.zonder_kleurcode && !!k.artikelen && <span className="badge b-warn">geen kleurcode</span>}{!k.artikelen && <span className="badge b-neutral">ongebruikt</span>}</td>
-            <td className="r num">{r(k.artikelen)}</td><td className="r num">{r(k.voorraad)}</td>
-          </tr>))}</tbody></table>
+      <FilterTabel rijen={data.kleuren} kolommen={KF_KLEUREN} opslag="filament-kleuren" sleutel={k => k.id} rijProps={klik(onOpen)} />
     </>
   );
   if (tab === 'prijsgroepen') return (
     <>
       <p className="sub" style={{ marginTop: 0 }}>Een prijsgroep = merk + materiaal (prijs per kg en min/max rollen in Instellingen → Materiaalprijzen). Samenvoegen is per merk, bv. "eSUN PLA" in "eSUN PLA Basic".</p>
-      <table className="mini"><thead><tr><th>Prijsgroep</th><th className="r">Artikelen</th><th className="r">Rollen</th></tr></thead>
-        <tbody>{data.prijsgroepen.map(t => (
-          <tr key={t.id} className="clk" tabIndex={0} onClick={() => onOpen({ ...t, naam: `${t.merk} ${t.materiaal}` })} onKeyDown={e => { if (e.key === 'Enter') onOpen({ ...t, naam: `${t.merk} ${t.materiaal}` }); }}>
-            <td><b>{t.merk}</b> {t.materiaal}</td><td className="r num">{r(t.artikelen)}</td><td className="r num">{r(t.voorraad)}</td>
-          </tr>))}</tbody></table>
+      <FilterTabel rijen={data.prijsgroepen} kolommen={KF_GROEPEN} opslag="filament-prijsgroepen" sleutel={t => t.id} rijProps={klik(onOpen, t => ({ ...t, naam: `${t.merk} ${t.materiaal}` }))} />
     </>
   );
   return null;

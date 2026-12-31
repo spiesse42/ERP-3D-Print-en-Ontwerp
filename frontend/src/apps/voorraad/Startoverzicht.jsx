@@ -10,6 +10,31 @@ import { ControlePaneel, Laden, Fout } from '../../schil/Weergaven.jsx';
 import { Link } from '../../schil/Schil.jsx';
 import { euro, aantal, datum } from '../../lib/formaat.js';
 import PrijsInvullen from '../../components/PrijsInvullen.jsx';
+import { FilterTabel } from '../../components/KolomFilter.jsx';
+
+// 31-12: kolomfilters (zoals Excel)
+const KF_POSTEN = [
+  { id: 'post', kop: 'Post', waarde: p => p.naam, cel: p => <><b>{p.naam}</b>{p.inventaris && <span className="badge b-neutral" style={{ marginLeft: 6 }} title="Gekocht als kost: telt niet mee op de voorraadlijst van de boekhouder">inventaris</span>}</> },
+  { id: 'soort', kop: 'Soort', waarde: p => (p.inventaris ? 'Inventaris' : 'Voorraad') },
+  { id: 'artikelen', kop: 'Artikelen', getal: true, klasse: 'r num', waarde: p => p.artikelen },
+  { id: 'waarde', kop: 'Waarde', getal: true, klasse: 'r num', waarde: p => p.waarde, label: v => euro(v) },
+  { id: 'zonder', kop: 'Zonder prijs', getal: true, klasse: 'r num', waarde: p => p.zonder_prijs || null, cel: p => (p.zonder_prijs ? <span className="badge b-warn">{p.zonder_prijs}</span> : '') },
+];
+const kfRegels = art => [
+  { id: 'omschrijving', kop: 'Artikel', waarde: r => r.omschrijving, cel: r => <><Link naar={art(r.artikel_id)}>{r.omschrijving}</Link>{r.open > 0 && <span className="sub"> · {r.open} open</span>}</> },
+  { id: 'post', kop: 'Post', waarde: r => r.post || null },
+  { id: 'aantal', kop: 'Aantal', getal: true, klasse: 'r num', waarde: r => r.aantal, label: v => aantal(v) },
+  { id: 'prijs', kop: 'Prijs', getal: true, klasse: 'r num', waarde: r => r.prijs ?? null, cel: r => (r.prijs == null ? <span className="badge b-warn">geen</span> : euro(r.prijs)) },
+  { id: 'waarde', kop: 'Waarde', getal: true, klasse: 'r num', waarde: r => r.waarde, label: v => euro(v) },
+];
+const KF_KOST = [
+  { id: 'datum', kop: 'Datum', klasse: 'num', waarde: x => x.datum || null, label: v => datum(v) },
+  { id: 'leverancier', kop: 'Leverancier', waarde: x => x.leverancier || null, cel: x => <>{x.leverancier || '—'}<div className="sub"><Link naar={`/inkoop/aankopen/${x.aankoop_id}`}>{x.nummer}</Link></div></> },
+  { id: 'omschrijving', kop: 'Omschrijving', waarde: x => x.omschrijving || null, cel: x => <span style={{ overflowWrap: 'anywhere' }}>{x.omschrijving}</span> },
+  { id: 'aantal', kop: 'Aantal', getal: true, klasse: 'r num', waarde: x => x.aantal, label: v => aantal(v) },
+  { id: 'bedrag', kop: 'Bedrag', getal: true, klasse: 'r num', waarde: x => x.bedrag, label: v => euro(v) },
+  { id: 'post', kop: 'Post', waarde: x => x.post || null },
+];
 
 function Blok({ titel, n, uitleg, kleur = 'b-warn', open: start = true, children }) {
   const [open, setOpen] = useState(start);
@@ -46,26 +71,18 @@ export default function Startoverzicht() {
         </div>
 
         <div className="panel" style={{ marginTop: 12 }}><h3>Per post</h3>
-          <div className="tabelvak"><table className="mini">
-            <thead><tr><th>Post</th><th className="r">Artikelen</th><th className="r">Waarde</th><th className="r">Zonder prijs</th></tr></thead>
-            <tbody>{s.posten.map(p => (
-              <tr key={p.naam} className={`clk${toonPost === p.naam ? ' gekozen' : ''}`} tabIndex={0} onClick={() => setToonPost(x => (x === p.naam ? null : p.naam))} onKeyDown={e => { if (e.key === 'Enter') setToonPost(x => (x === p.naam ? null : p.naam)); }}>
-                <td><b>{p.naam}</b>{p.inventaris && <span className="badge b-neutral" style={{ marginLeft: 6 }} title="Gekocht als kost: telt niet mee op de voorraadlijst van de boekhouder">inventaris</span>}</td><td className="r num">{p.artikelen}</td><td className="r num">{euro(p.waarde)}</td>
-                <td className="r num">{p.zonder_prijs ? <span className="badge b-warn">{p.zonder_prijs}</span> : ''}</td>
-              </tr>
-            ))}</tbody>
-            <tfoot><tr><td><b>Totaal</b></td><td className="r num">{s.regels.length}</td><td className="r num"><b>{euro(s.totaal)}</b></td><td /></tr></tfoot>
-          </table></div>
+          <FilterTabel rijen={s.posten} kolommen={KF_POSTEN} opslag="voorraad-start-posten" sleutel={p => p.naam}
+            rijProps={p => ({ className: `clk${toonPost === p.naam ? ' gekozen' : ''}`, tabIndex: 0, onClick: () => setToonPost(x => (x === p.naam ? null : p.naam)), onKeyDown: e => { if (e.key === 'Enter') setToonPost(x => (x === p.naam ? null : p.naam)); } })}
+            voet={rijen => <tr><td colSpan={2}><b>Totaal{rijen.length < s.posten.length ? ' (zichtbaar)' : ''}</b></td><td className="r num">{rijen.reduce((t, p) => t + p.artikelen, 0)}</td><td className="r num"><b>{euro(rijen.length < s.posten.length ? Math.round(rijen.reduce((t, p) => t + p.waarde, 0) * 100) / 100 : s.totaal)}</b></td><td /></tr>} />
+          <div style={{ display: 'flex', gap: 8, margin: '8px 16px 0' }}>
+            <button type="button" className={`btn klein${toonPost === '*' ? ' primary' : ''}`} onClick={() => setToonPost(x => (x === '*' ? null : '*'))}>Alle artikels tonen</button>
+          </div>
           {toonPost && (
-            <div className="tabelvak" style={{ marginTop: 8 }}><table className="mini">
-              <thead><tr><th>{toonPost}</th><th className="r">Aantal</th><th className="r">Prijs</th><th className="r">Waarde</th></tr></thead>
-              <tbody>{s.regels.filter(r => r.post === toonPost).map(r => (
-                <tr key={r.artikel_id}><td><Link naar={art(r.artikel_id)}>{r.omschrijving}</Link>{r.open > 0 && <span className="sub"> · {r.open} open</span>}</td>
-                  <td className="r num">{aantal(r.aantal)}</td><td className="r num">{r.prijs == null ? <span className="badge b-warn">geen</span> : euro(r.prijs)}</td><td className="r num">{euro(r.waarde)}</td></tr>
-              ))}</tbody>
-            </table></div>
+            <div style={{ marginTop: 8 }}>
+              <FilterTabel key={toonPost} rijen={toonPost === '*' ? s.regels : s.regels.filter(r => r.post === toonPost)} kolommen={kfRegels(art)} opslag="voorraad-start-regels" sleutel={r => r.artikel_id} />
+            </div>
           )}
-          <p className="note" style={{ margin: '8px 16px' }}>Klik op een post om de artikels te zien. Een artikel zit in de post van de aankoopcategorie waarin het gekocht werd, anders in zijn eigen categorie. Posten die als kost tellen (gereedschap, bureau, inrichting) zijn inventaris: je houdt ze bij, maar ze staan niet op de voorraadlijst van je boekhoudster.</p>
+          <p className="note" style={{ margin: '8px 16px' }}>Klik op een post om de artikels te zien, of op "Alle artikels tonen" om in alles te sorteren en filteren. Een artikel zit in de post van de aankoopcategorie waarin het gekocht werd, anders in zijn eigen categorie. Posten die als kost tellen (gereedschap, bureau, inrichting) zijn inventaris: je houdt ze bij, maar ze staan niet op de voorraadlijst van je boekhoudster.</p>
         </div>
 
         <h2 style={{ fontSize: 16, margin: '20px 0 0' }}>Controlelijst</h2>
@@ -88,13 +105,7 @@ export default function Startoverzicht() {
         </Blok>
         <Blok titel="Gekocht als kost in een voorraadpost" n={c.gekocht_niet_in_voorraad.length} kleur="b-info" open={false}
           uitleg="Op een factuur als kost geboekt, maar in een post die als voorraad telt (bv. sleutelringen, verpakking). Heb je er nog van liggen? Maak er een artikel van en tel het in de voorraadtelling. Is het een gewone kost? Geef de regel een kost-categorie in Inkoop → Indelen.">
-          <div className="tabelvak"><table className="mini">
-            <thead><tr><th>Datum</th><th>Leverancier</th><th>Omschrijving</th><th className="r">Aantal</th><th className="r">Bedrag</th><th>Post</th></tr></thead>
-            <tbody>{c.gekocht_niet_in_voorraad.map(x => (
-              <tr key={x.id}><td className="num">{datum(x.datum)}</td><td>{x.leverancier || '—'}<div className="sub"><Link naar={`/inkoop/aankopen/${x.aankoop_id}`}>{x.nummer}</Link></div></td>
-                <td style={{ overflowWrap: 'anywhere' }}>{x.omschrijving}</td><td className="r num">{aantal(x.aantal)}</td><td className="r num">{euro(x.bedrag)}</td><td>{x.post}</td></tr>
-            ))}</tbody>
-          </table></div>
+          <FilterTabel rijen={c.gekocht_niet_in_voorraad} kolommen={KF_KOST} opslag="voorraad-start-kost" sleutel={x => x.id} />
         </Blok>
         <Blok titel="Prijs niet uit een factuur (ter info)" n={c.niet_uit_factuur.length} kleur="b-neutral" open={false}
           uitleg="De prijs komt uit de telling of werd zelf ingevuld, niet van een aankoopfactuur. Klopt ze, dan hoef je niets te doen.">

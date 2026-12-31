@@ -7,6 +7,7 @@ import { euro, aantal, naarInvoer } from '../../lib/formaat.js';
 import { Dialoog } from '../../schil/Omgeving.jsx';
 import { Link } from '../../schil/Schil.jsx';
 import { ArtikelNaam } from './ArtikelenLijst.jsx';
+import { useKolomFilter, KolomFilterBalk } from '../../components/KolomFilter.jsx';
 import { eenheid } from './artikel.js';
 
 // "Te bestellen / te produceren": één berekening in de backend
@@ -54,6 +55,19 @@ export function PrintopdrachtDialoog({ a, onSluit }) {
   );
 }
 
+// 31-12: kolomfilters (zoals Excel)
+const groepVan = a => (a.actie === 'produceren' ? 'Zelf printen' : a.leverancier ? `Bestellen bij ${a.leverancier}` : 'Bestellen · geen leverancier gekend');
+const prijsVan = a => (a.actie === 'produceren' ? null : a.leverancier_prijs ?? a.gem_prijs ?? a.inkoopprijs ?? null);
+const KF_BESTELLEN = [
+  { id: 'artikel', kop: 'Artikel', waarde: a => a.weergave },
+  { id: 'groep', kop: 'Leverancier', waarde: groepVan },
+  { id: 'voorraad', kop: 'Voorraad', getal: true, waarde: a => a.voorraad },
+  { id: 'besteld', kop: 'Besteld', getal: true, waarde: a => a.besteld || null },
+  { id: 'min', kop: 'Min – max', getal: true, waarde: a => a.min_eff ?? null },
+  { id: 'voorstel', kop: 'Voorstel', getal: true, waarde: a => a.voorstel },
+  { id: 'prijs', kop: 'Prijs', getal: true, waarde: prijsVan },
+];
+
 export default function TeBestellen() {
   const { navigeer, melding } = useOmgeving();
   const { data, fout, laden } = useData('/voorraad/te-bestellen');
@@ -63,18 +77,23 @@ export default function TeBestellen() {
   const [gekozen, setGekozen] = useState(() => new Set());
   const [bezig, setBezig] = useState(false);
 
-  const groepen = useMemo(() => {
+  const basis = useMemo(() => {
     if (!data) return [];
     const q = zoek.trim().toLowerCase();
-    const rijen = data.filter(a => (!actie || a.actie === actie) && (!q || [a.weergave, a.leverancier, a.categorie].some(v => String(v || '').toLowerCase().includes(q))));
+    return data.filter(a => (!actie || a.actie === actie) && (!q || [a.weergave, a.leverancier, a.categorie].some(v => String(v || '').toLowerCase().includes(q))));
+  }, [data, zoek, actie]);
+  const kf = useKolomFilter(basis, KF_BESTELLEN, 'voorraad-bestellen');
+  const groepen = useMemo(() => {
+    const rijen = kf.rijen;
+    if (kf.gesorteerd) return [{ titel: null, rijen }];
     const m = new Map();
     rijen.forEach(a => {
-      const g = a.actie === 'produceren' ? 'Zelf printen' : a.leverancier ? `Bestellen bij ${a.leverancier}` : 'Bestellen · geen leverancier gekend';
+      const g = groepVan(a);
       if (!m.has(g)) m.set(g, []);
       m.get(g).push(a);
     });
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], 'nl')).map(([titel, rijen]) => ({ titel, rijen }));
-  }, [data, zoek, actie]);
+  }, [kf.rijen, kf.gesorteerd]);
 
   const bestelbaar = groepen.flatMap(g => g.rijen).filter(a => a.actie === 'bestellen');
   const alles = bestelbaar.length > 0 && bestelbaar.every(a => gekozen.has(a.id));
@@ -97,12 +116,12 @@ export default function TeBestellen() {
       klasse: 'kies', cel: a => (a.actie === 'bestellen'
         ? <input type="checkbox" aria-label={`${a.weergave} kiezen`} checked={gekozen.has(a.id)} onChange={() => wissel(a.id)} onClick={e => e.stopPropagation()} />
         : null) },
-    { kop: 'Artikel', cel: a => <><ArtikelNaam a={a} />{a.leverancier_code && <div className="sub mono">{a.leverancier_code}</div>}</> },
-    { kop: 'Voorraad', klasse: 'r num', cel: a => aantal(a.voorraad) },
-    { kop: 'Besteld', klasse: 'r num', cel: a => (a.besteld || a.in_productie ? <>{a.besteld ? aantal(a.besteld) : ''}{a.in_productie ? <div className="sub">{aantal(a.in_productie)} in productie</div> : null}</> : <span className="sub">—</span>) },
-    { kop: 'Min – max', klasse: 'r num', cel: a => <>{a.min_eff == null ? '—' : `${aantal(a.min_eff)} – ${a.max_eff == null ? '…' : aantal(a.max_eff)}`}{a.voor_prints && <div className="sub" title={`${a.voor_prints.tekort_g} g te weinig voor ${a.voor_prints.opdrachten} open printopdracht(en)`}>nodig voor prints</div>}</> },
-    { kop: 'Voorstel', klasse: 'r num', cel: a => <b>{aantal(a.voorstel)} {eenheid(a.voorstel, a.eenheid)}</b> },
-    { kop: 'Prijs', klasse: 'r num', cel: a => {
+    { kop: <>{kf.kop('artikel')} <span className="sub">·</span> {kf.kop('groep')}</>, cel: a => <><ArtikelNaam a={a} />{kf.gesorteerd && <div className="sub">{groepVan(a)}</div>}{a.leverancier_code && <div className="sub mono">{a.leverancier_code}</div>}</> },
+    { kop: kf.kop('voorraad'), klasse: 'r num', cel: a => aantal(a.voorraad) },
+    { kop: kf.kop('besteld'), klasse: 'r num', cel: a => (a.besteld || a.in_productie ? <>{a.besteld ? aantal(a.besteld) : ''}{a.in_productie ? <div className="sub">{aantal(a.in_productie)} in productie</div> : null}</> : <span className="sub">—</span>) },
+    { kop: kf.kop('min'), klasse: 'r num', cel: a => <>{a.min_eff == null ? '—' : `${aantal(a.min_eff)} – ${a.max_eff == null ? '…' : aantal(a.max_eff)}`}{a.voor_prints && <div className="sub" title={`${a.voor_prints.tekort_g} g te weinig voor ${a.voor_prints.opdrachten} open printopdracht(en)`}>nodig voor prints</div>}</> },
+    { kop: kf.kop('voorstel'), klasse: 'r num', cel: a => <b>{aantal(a.voorstel)} {eenheid(a.voorstel, a.eenheid)}</b> },
+    { kop: kf.kop('prijs'), klasse: 'r num', cel: a => {
       if (a.actie === 'produceren') return <button type="button" className="btn klein" onClick={e => { e.stopPropagation(); setPrinten(a); }}>Printopdracht maken</button>; const p = a.leverancier_prijs ?? a.gem_prijs ?? a.inkoopprijs; return p == null ? <span className="sub">—</span> : <>{euro(p)}<div className="sub">± {euro(p * a.voorstel)}</div></>; } },
   ];
   const facetten = actie ? [{ label: actie === 'bestellen' ? 'Bestellen' : 'Zelf printen', onWeg: () => setActie(null) }] : [];
@@ -126,6 +145,7 @@ export default function TeBestellen() {
       />
       {fout ? <Fout tekst={fout} /> : !data && laden ? <Laden /> : (
         <>
+          <KolomFilterBalk kf={kf} />
           <Lijst kolommen={kolommen} groepen={groepen} sleutel={a => a.id} onOpen={a => (a.actie === 'produceren' ? setPrinten(a) : navigeer(`/voorraad/artikelen/${a.id}`))}
             kaart={a => ({
               titel: <ArtikelNaam a={a} />, rechts: <b className="num">{aantal(a.voorstel)} {eenheid(a.voorstel, a.eenheid)}</b>,

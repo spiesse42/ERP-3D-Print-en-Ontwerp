@@ -5,11 +5,21 @@ import { useOmgeving } from '../../schil/Omgeving.jsx';
 import { ControlePaneel, Laden, Fout } from '../../schil/Weergaven.jsx';
 import { Link } from '../../schil/Schil.jsx';
 import PrijsInvullen from '../../components/PrijsInvullen.jsx';
+import { useKolomFilter, KolomFilterBalk } from '../../components/KolomFilter.jsx';
 import { euro, aantal, naarInvoer, uitInvoer, datum as fmtDatum } from '../../lib/formaat.js';
 
 // 23-12: voorraadlijst op 31/12 voor de boekhouder: grondstoffen tegen
 // aankoopprijs incl. btw. Open/begonnen rollen apart aan een deel van de prijs.
 // Vastleggen per jaar; Financiën rekent er de voorraadwijziging mee.
+// 31-12: kolomfilters (zoals Excel)
+const KF_LIJST = [
+  { id: 'omschrijving', kop: 'Omschrijving', waarde: r => r.omschrijving },
+  { id: 'categorie', kop: 'Categorie', waarde: r => r.categorie_naam || null },
+  { id: 'aantal', kop: 'Aantal', getal: true, waarde: r => r.aantal },
+  { id: 'open', kop: 'Waarvan open', getal: true, waarde: r => (r.type === 'filament' ? r.open : null) },
+  { id: 'prijs', kop: 'Eenheidsprijs incl. btw', getal: true, waarde: r => r.prijs ?? null },
+  { id: 'waarde', kop: 'Totaal incl. btw', getal: true, waarde: r => r.waarde },
+];
 const standaardDatum = () => { const n = new Date(); return `${n.getMonth() >= 10 ? n.getFullYear() : n.getFullYear() - 1}-12-31`; };
 
 export default function Voorraadlijst() {
@@ -36,6 +46,8 @@ export default function Voorraadlijst() {
   }), [l, open, p]); // eslint-disable-line react-hooks/exhaustive-deps
   const mee = regels.filter(r => r.meegeteld);
   const totaal = Math.round(mee.reduce((s, r) => s + r.waarde, 0) * 100) / 100;
+  const kf = useKolomFilter(mee, KF_LIJST, 'voorraad-lijst');
+  const subtotaal = Math.round(kf.rijen.reduce((s, r) => s + r.waarde, 0) * 100) / 100;
   const body = () => ({ datum, open_pct: p, uitgesloten: uit ?? (l?.uitgesloten || []).map(String), open: Object.fromEntries(regels.filter(r => r.type === 'filament').map(r => [r.artikel_id, r.open])) });
 
   async function excel() {
@@ -91,11 +103,11 @@ export default function Voorraadlijst() {
         )}
 
         {fout ? <Fout tekst={fout} /> : !l && laden ? <Laden /> : l && (
-          <div className="panel" style={{ marginTop: 10 }}><div className="pbody"><div className="tabelvak">
+          <div className="panel" style={{ marginTop: 10 }}><div className="pbody"><KolomFilterBalk kf={kf} /><div className="tabelvak">
             <table className="mini">
-              <thead><tr><th>Omschrijving</th><th className="r">Aantal</th><th className="r" title="Open / begonnen rollen (filament)">Waarvan open</th><th className="r">Eenheidsprijs incl. btw</th><th className="r">Totaal incl. btw</th></tr></thead>
+              <thead><tr><th>{kf.kop('omschrijving')} <span className="sub">·</span> {kf.kop('categorie')}</th><th className="r">{kf.kop('aantal')}</th><th className="r" title="Open / begonnen rollen (filament)">{kf.kop('open')}</th><th className="r">{kf.kop('prijs')}</th><th className="r">{kf.kop('waarde')}</th></tr></thead>
               <tbody>
-                {mee.map(r => (
+                {kf.rijen.map(r => (
                   <tr key={r.artikel_id}>
                     <td>{r.omschrijving}<div className="sub">{r.categorie_naam}</div></td>
                     <td className="r num">{aantal(r.aantal)} <span className="sub">{r.eenheid}</span></td>
@@ -106,6 +118,7 @@ export default function Voorraadlijst() {
                     <td className="r num">{euro(r.waarde)}</td>
                   </tr>
                 ))}
+                {kf.aantalActief > 0 && <tr><td colSpan={4} className="r">Zichtbaar ({kf.rijen.length} van {mee.length})</td><td className="r num">{euro(subtotaal)}</td></tr>}
                 <tr><td colSpan={4} className="r"><b>TOTAAL</b></td><td className="r num"><b>{euro(totaal)}</b></td></tr>
               </tbody>
             </table>
