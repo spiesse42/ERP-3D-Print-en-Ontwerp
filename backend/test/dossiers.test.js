@@ -170,3 +170,25 @@ test('E7. nummering: overzicht, verder tellen, niet lager dan wat bestaat', asyn
   assert.equal((await vraag('PUT', '/nummering/XX', { volgend: 1 })).status, 400);
   assert.equal((await vraag('PUT', '/nummering/D', { volgend: 'abc' })).status, 400);
 });
+
+test('31-12 historiek: afgesloten dossiers van vorige jaren enkel onder historiek', async () => {
+  const { inHistoriek } = await import('../domein/dossiers.js');
+  const jaarStart = '2027-01-01';
+  assert.equal(inHistoriek({ fase: 'betaald', afgesloten_op: '2026-11-05', lever_status: 'geleverd', prod_status: 'klaar' }, { jaarStart }), true);
+  assert.equal(inHistoriek({ fase: 'betaald', afgesloten_op: '2027-01-03', lever_status: 'geleverd' }, { jaarStart }), false, 'dit jaar afgesloten');
+  assert.equal(inHistoriek({ fase: 'geleverd', afgesloten_op: null, aangemaakt_op: '2026-03-01' }, { jaarStart }), false, 'nog af te rekenen');
+  assert.equal(inHistoriek({ fase: 'afgerekend', afgesloten_op: '2026-10-01', lever_status: 'geleverd' }, { jaarStart }), false, 'nog niet betaald');
+  assert.equal(inHistoriek({ fase: 'betaald', afgesloten_op: '2026-10-01', lever_status: 'deels' }, { jaarStart }), false, 'nog te leveren');
+  assert.equal(inHistoriek({ fase: 'geannuleerd', afgesloten_op: '2026-02-01' }, { jaarStart }), true);
+  assert.equal(inHistoriek({ fase: 'afgerond', afgesloten_op: null, aangemaakt_op: '2026-05-01' }, { jaarStart }), true);
+});
+
+test('31-12 historiek via de API: standaard weg, met ?historiek=1 wel', async () => {
+  const db = getDb();
+  const res = await fetch(`${basis}/dossiers`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ soort: 'intern', titel: 'Oud intern H' }) });
+  const { id } = await res.json();
+  db.prepare("UPDATE dossiers SET geannuleerd_op = '2020-01-01' WHERE id = ?").run(id);
+  const lijst = async q => (await (await fetch(`${basis}/dossiers${q}`)).json()).map(d => d.id);
+  assert.ok(!(await lijst('?archief=0&historiek=0')).includes(id), 'niet in het gewone overzicht');
+  assert.ok((await lijst('?archief=0&historiek=1')).includes(id), 'wel onder historiek');
+});
