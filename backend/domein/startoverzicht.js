@@ -73,45 +73,62 @@ export function startoverzicht(db, { datum = null, open_pct = 50 } = {}) {
   };
 }
 
-// 31-12: "Artikel maken" vanuit controle 5. Per gekozen kostregel:
+// 31-12: een kostregel omzetten naar een artikel (startoverzicht, controle 5,
+// én bij elke kostregel van een aankoop). Per regel:
 // - een artikel met de omschrijving van de factuur (bestaat er al een artikel
 //   met die naam, dan dat), zonder eigen categorie: de post volgt uit de
 //   aankoopcategorie van de regel;
 // - de regel aan dat artikel koppelen (van kost naar artikel);
-// - het gekochte aantal als partij inboeken op de factuurdatum, aan de prijs
-//   van de factuur (per stuk bij verpakkingen), zodat het meteen meetelt.
+// - is de aankoop besteld/ingeboekt: het gekochte aantal als partij inboeken op
+//   de factuurdatum, aan de prijs van de factuur (per stuk bij verpakkingen),
+//   zodat het meteen meetelt. Bij een concept gebeurt dat bij het ontvangen.
 // Wat er intussen verbruikt is, zet de voorraadtelling recht.
 // De oproeper zet er een transactie rond (alles of niets).
+const KOSTREGEL = `FROM aankoop_regels r JOIN aankopen a ON a.id = r.aankoop_id
+    WHERE r.artikel_id IS NULL AND r.plaatshouder_materiaal_id IS NULL AND a.geannuleerd_op IS NULL`;
+
+function zetOm(db, r, bron) {
+  const naam = String(r.omschrijving || '').replace(/\s+/g, ' ').trim();
+  if (!naam) throw new DomeinFout(`Een regel van ${r.nummer} heeft geen omschrijving`);
+  const bestaand = db.prepare(`SELECT id, type FROM artikelen WHERE naam = ? COLLATE NOCASE AND type <> 'filament'`).get(naam);
+  if (bestaand && bestaand.type !== 'artikel') throw new DomeinFout(`"${naam}" bestaat al als dienst. Hernoem die of de regel eerst.`);
+  const artikelId = bestaand ? bestaand.id : maakArtikel(db, {
+    type: 'artikel', wordt_gekocht: 1, wordt_verkocht: 0, zelf_geprint: 0, categorie_id: null, naam,
+    filament_type_id: null, kleur_id: null, rol_g: null, eenheid: 'stuks',
+    verkoopprijs: null, inkoopprijs: null, marge_pct: null, productieprijs: null, vaste_prijs: 0,
+    min_voorraad: null, max_voorraad: null, locatie: null, notities: null, boekhouding: null,
+    open_bijhouden: lijktOpenTeGaan(naam) ? 1 : 0,
+  }, `Aangemaakt uit een kostregel van ${r.nummer} (${bron})`);
+  db.prepare('UPDATE aankoop_regels SET artikel_id = ?, kost_soort = NULL WHERE id = ?').run(artikelId, r.id);
+  const f = r.per_verpakking > 0 ? r.per_verpakking : 1;
+  const aantal = r4(r.aantal * f);
+  const ingeboekt = !!r.besteld_op;
+  if (ingeboekt) {
+    const prijs = r.prijs_per_eenheid == null ? null : r4(r.prijs_per_eenheid / f);
+    boekIn(db, { artikelId, aantal, prijs, datum: /^\d{4}-\d{2}-\d{2}$/.test(r.datum || '') ? r.datum : null,
+      reden: 'ontvangst', aankoopRegelId: r.id, bronType: 'aankoop', bronId: r.aankoop_id, notitie: `${r.nummer} (van kost naar voorraad)` });
+    if (r.leverancier_id) werkPrijzenBij(db, artikelId, r.leverancier_id, r.prijs_per_eenheid, f);
+    logGebeurtenis(db, 'artikel', artikelId, 'voorraad', `+${String(aantal).replace('.', ',')} uit ${r.nummer}: kostregel omgezet naar artikel`);
+  }
+  logGebeurtenis(db, 'aankoop', r.aankoop_id, 'gewijzigd', `Kostregel "${naam}" omgezet naar artikel${ingeboekt ? ' en in voorraad geboekt' : ''}`);
+  return { regel_id: r.id, artikel_id: artikelId, naam, nieuw: !bestaand, aantal, ingeboekt };
+}
+
+// Startoverzicht: enkel regels die in controle 5 staan (voorraadpost, besteld).
 export function artikelenUitKostregels(db, regelIds) {
   const ids = [...new Set((Array.isArray(regelIds) ? regelIds : []).map(Number))];
   if (!ids.length || ids.some(i => !Number.isInteger(i) || i <= 0)) throw new DomeinFout('Kies minstens één regel');
-  const lees = db.prepare(`SELECT r.*, a.nummer, a.datum, a.leverancier_id ${KOSTREGEL_IN_VOORRAADPOST} AND r.id = ?`);
-  const zoekNaam = db.prepare(`SELECT id, type FROM artikelen WHERE naam = ? COLLATE NOCASE AND type <> 'filament'`);
-  const koppel = db.prepare('UPDATE aankoop_regels SET artikel_id = ?, kost_soort = NULL WHERE id = ?');
-  const verslag = [];
-  for (const id of ids) {
+  const lees = db.prepare(`SELECT r.*, a.nummer, a.datum, a.leverancier_id, a.besteld_op ${KOSTREGEL_IN_VOORRAADPOST} AND r.id = ?`);
+  return ids.map(id => {
     const r = lees.get(id);
     if (!r) throw new DomeinFout('Een gekozen regel staat niet (meer) in de lijst. Vernieuw de pagina en probeer opnieuw.');
-    const naam = String(r.omschrijving || '').replace(/\s+/g, ' ').trim();
-    if (!naam) throw new DomeinFout(`Een regel van ${r.nummer} heeft geen omschrijving`);
-    const bestaand = zoekNaam.get(naam);
-    if (bestaand && bestaand.type !== 'artikel') throw new DomeinFout(`"${naam}" bestaat al als dienst. Hernoem die of de regel eerst.`);
-    const artikelId = bestaand ? bestaand.id : maakArtikel(db, {
-      type: 'artikel', wordt_gekocht: 1, wordt_verkocht: 0, zelf_geprint: 0, categorie_id: null, naam,
-      filament_type_id: null, kleur_id: null, rol_g: null, eenheid: 'stuks',
-      verkoopprijs: null, inkoopprijs: null, marge_pct: null, productieprijs: null, vaste_prijs: 0,
-      min_voorraad: null, max_voorraad: null, locatie: null, notities: null, boekhouding: null,
-      open_bijhouden: lijktOpenTeGaan(naam) ? 1 : 0,
-    }, `Aangemaakt uit een kostregel van ${r.nummer} (startoverzicht)`);
-    koppel.run(artikelId, r.id);
-    const f = r.per_verpakking > 0 ? r.per_verpakking : 1;
-    const prijs = r.prijs_per_eenheid == null ? null : r4(r.prijs_per_eenheid / f);
-    boekIn(db, { artikelId, aantal: r4(r.aantal * f), prijs, datum: /^\d{4}-\d{2}-\d{2}$/.test(r.datum || '') ? r.datum : null,
-      reden: 'ontvangst', aankoopRegelId: r.id, bronType: 'aankoop', bronId: r.aankoop_id, notitie: `${r.nummer} (van kost naar voorraad)` });
-    if (r.leverancier_id) werkPrijzenBij(db, artikelId, r.leverancier_id, r.prijs_per_eenheid, f);
-    logGebeurtenis(db, 'artikel', artikelId, 'voorraad', `+${String(r4(r.aantal * f)).replace('.', ',')} uit ${r.nummer}: kostregel omgezet naar artikel`);
-    logGebeurtenis(db, 'aankoop', r.aankoop_id, 'gewijzigd', `Kostregel "${naam}" omgezet naar artikel en in voorraad geboekt`);
-    verslag.push({ regel_id: r.id, artikel_id: artikelId, naam, nieuw: !bestaand, aantal: r4(r.aantal * f) });
-  }
-  return verslag;
+    return zetOm(db, r, 'startoverzicht');
+  });
+}
+
+// Aankoop: om het even welke kostregel van die aankoop (elke categorie).
+export function kostregelNaarArtikel(db, aankoopId, regelId) {
+  const r = db.prepare(`SELECT r.*, a.nummer, a.datum, a.leverancier_id, a.besteld_op ${KOSTREGEL} AND r.id = ? AND r.aankoop_id = ?`).get(Number(regelId), Number(aankoopId));
+  if (!r) throw new DomeinFout('Deze regel is geen kostregel (meer) van deze aankoop, of de aankoop is geannuleerd.');
+  return zetOm(db, r, 'aankoop');
 }
