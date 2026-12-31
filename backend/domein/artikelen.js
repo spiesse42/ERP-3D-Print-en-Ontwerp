@@ -175,6 +175,8 @@ export function leesArtikelInvoer(body) {
     notities: tekst(body.notities),
     // 24-12: voorraadlijst — leeg = automatisch (aankoopcategorie), of grondstof / inventaris
     boekhouding: ['grondstof', 'inventaris'].includes(body.boekhouding) ? body.boekhouding : null,
+    // 31-12: aangebroken rollen/verpakkingen bijhouden; niet meegegeven = voorstel op basis van de naam
+    open_bijhouden: body.open_bijhouden === undefined ? (type === 'artikel' && lijktOpenTeGaan(body.naam) ? 1 : 0) : (body.open_bijhouden ? 1 : 0),
   };
   if (Number.isNaN(a.categorie_id)) throw new DomeinFout('Ongeldige categorie');
 
@@ -187,11 +189,12 @@ export function leesArtikelInvoer(body) {
     a.rol_g = getal(body.rol_g, 'Rolgewicht');   // leeg = rolgewicht van de prijsgroep
     if (a.rol_g != null && a.rol_g <= 0) throw new DomeinFout('Rolgewicht moet groter dan 0 zijn (in gram)');
     a.wordt_gekocht = 1; a.wordt_verkocht = 0; a.zelf_geprint = 0; a.vaste_prijs = 0;
+    a.open_bijhouden = 0;   // filament houdt open rollen altijd bij
   } else {
     if (!a.naam) throw new DomeinFout('Naam is verplicht');
     if (type === 'artikel' && !a.wordt_gekocht && !a.zelf_geprint) throw new DomeinFout('Een artikel wordt gekocht of zelf geprint (of allebei)');
     if (type === 'dienst') {
-      a.zelf_geprint = 0;
+      a.zelf_geprint = 0; a.open_bijhouden = 0;
       if (!a.wordt_gekocht && !a.wordt_verkocht) throw new DomeinFout('Een dienst wordt gekocht of verkocht (of allebei)');
     }
     // 10-10: niet meer verplicht — een nieuw product krijgt pas een prijs na het slicen
@@ -239,7 +242,18 @@ export function leesLeveranciersInvoer(lijst) {
 // gebruikt door het artikelformulier en door de factuurherkenning (3c).
 export const KOLOMMEN = ['type', 'wordt_gekocht', 'wordt_verkocht', 'zelf_geprint', 'categorie_id', 'naam', 'filament_type_id',
   'kleur_id', 'rol_g', 'eenheid', 'verkoopprijs', 'inkoopprijs', 'marge_pct', 'productieprijs', 'vaste_prijs',
-  'min_voorraad', 'max_voorraad', 'locatie', 'notities', 'boekhouding'];
+  'min_voorraad', 'max_voorraad', 'locatie', 'notities', 'boekhouding', 'open_bijhouden'];
+
+// 31-12: artikels die per rol/verpakking aangebroken worden (tape, folie,
+// bubbelpapier, lint, …): daar houd je zoals bij filament bij hoeveel er
+// open / in gebruik zijn. Enkel een voorstel op basis van de naam; per
+// artikel aan of uit te zetten. Tassen, zakjes, dozen en enveloppen niet.
+const OPEN_WOORDEN = /(tape|plakband|folie|bubbelfilm|bubbelpapier|luchtkussen|stretchfilm|krimpfolie|inpakpapier|cadeaupapier|kraftpapier|\blint\b|\btouw\b|\bgaren\b|\brol(len)?\b)/i;
+const NIET_OPEN = /(draagtas|\btas(sen)?\b|zak(je|jes|ken)?\b|envelop|\bdoos|dozen|houder|dispenser)/i;
+export function lijktOpenTeGaan(naam) {
+  const t = String(naam || '');
+  return OPEN_WOORDEN.test(t) && !NIET_OPEN.test(t);
+}
 // rolgewicht gelijk aan dat van de prijsgroep → leeg (geen apart artikel)
 export function normaliseerRol(db, a) {
   if (a.type !== 'filament' || a.rol_g == null) return a;
@@ -262,6 +276,8 @@ export function gewichtUitTekst(t) {
 
 export function maakArtikel(db, a, tekst = null) {
   a = normaliseerRol(db, a);
+  // 31-12: niet meegegeven (webshop, runs, …) → voorstel op basis van de naam
+  if (a.open_bijhouden == null) a = { ...a, open_bijhouden: a.type === 'artikel' && lijktOpenTeGaan(a.naam) ? 1 : 0 };
   const id = db.prepare(`INSERT INTO artikelen (${KOLOMMEN.join(',')}) VALUES (${KOLOMMEN.map(() => '?').join(',')})`)
     .run(...KOLOMMEN.map(k => a[k])).lastInsertRowid;
   logGebeurtenis(db, 'artikel', id, 'aangemaakt', tekst);

@@ -10,7 +10,7 @@ import Historiek from '../../schil/Historiek.jsx';
 import Icoon from '../../schil/Icoon.jsx';
 import KeuzeMetToevoegen from '../../components/KeuzeMetToevoegen.jsx';
 import { euro, aantal, datum, naarInvoer } from '../../lib/formaat.js';
-import { naarFormulier, naarBody, voorstelVerkoopprijs, LEGE_REGEL, TYPE_LABEL, eenheid } from './artikel.js';
+import { naarFormulier, naarBody, voorstelVerkoopprijs, LEGE_REGEL, TYPE_LABEL, eenheid, openBijhouden } from './artikel.js';
 import { StatusBadge, Kleurstaal } from './ArtikelenLijst.jsx';
 import BoekingDialoog from './BoekingDialoog.jsx';
 import Printprofiel from './Printprofiel.jsx';
@@ -366,6 +366,11 @@ export default function ArtikelFormulier() {
               })()}
               {t !== 'filament' && (
                 <Veld label="Eenheid" id="a-eenheid"><Invoer id="a-eenheid" waarde={form.eenheid} onWijzig={zet('eenheid')} placeholder="stuks, m, g, …" list="eenheden" /></Veld>
+              )}
+              {t === 'artikel' && heeftVoorraad && (   // 31-12: zoals filament: hoeveel rollen/verpakkingen open
+                <Veld label="Aangebroken" id="a-open" hint="Bv. verpakkingstape of bubbelfolie: in de Voorraadtelling vul je dan ook in hoeveel er open / in gebruik zijn. Die tellen aan een deel van de prijs op de voorraadlijst.">
+                  <Vinkje id="a-open" aan={openBijhouden(form)} onWijzig={zet('open_bijhouden')}>Aangebroken rollen/verpakkingen bijhouden</Vinkje>
+                </Veld>
               )}
               {heeftVoorraad && <>
                 <Veld label="Minimum" id="a-min" hint={t === 'filament' && groep ? `Leeg = prijsgroep (${groep.min_rollen ?? 'geen'} per kleur)` : 'Leeg = geen opvolging in "te bestellen"'}>

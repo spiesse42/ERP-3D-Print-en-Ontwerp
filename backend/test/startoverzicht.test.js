@@ -129,3 +129,35 @@ test('S5. "Artikel maken" hergebruikt een bestaand artikel met dezelfde naam en 
   const a = ok(await vraag('GET', `/inkoop/aankopen/${ak.id}`));
   assert.equal(a.status, 'ontvangen');
 });
+
+test('S6. aangebroken bijhouden: voorstel op naam, open rollen in de telling en op de voorraadlijst', async () => {
+  const db = getDb();
+  const tape = ok(await vraag('POST', '/voorraad/artikelen', { type: 'artikel', naam: 'Verpakkingstape transparant S', wordt_gekocht: true }), 201).id;
+  const tas = ok(await vraag('POST', '/voorraad/artikelen', { type: 'artikel', naam: 'Draagtas papier kraft S', wordt_gekocht: true }), 201).id;
+  let a = ok(await vraag('GET', `/voorraad/artikelen/${tape}`));
+  assert.equal(a.open_bijhouden, 1, 'tape: voorstel aan');
+  assert.equal(ok(await vraag('GET', `/voorraad/artikelen/${tas}`)).open_bijhouden, 0, 'draagtas: niet');
+
+  ok(await vraag('POST', `/voorraad/artikelen/${tape}/boeking`, { richting: 'in', aantal: 4, prijs_per_eenheid: 0.85 }));
+  // telling: 3 geteld, 1 open
+  ok(await vraag('POST', '/voorraad/telling', { regels: [{ artikel_id: tape, geteld: 3, rollen_open: 1 }] }));
+  a = ok(await vraag('GET', `/voorraad/artikelen/${tape}`));
+  assert.equal(a.voorraad, 3); assert.equal(a.rollen_open, 1);
+  // niet bij een artikel zonder vinkje
+  ok(await vraag('POST', `/voorraad/artikelen/${tas}/boeking`, { richting: 'in', aantal: 2, prijs_per_eenheid: 0.8 }));
+  assert.equal((await vraag('POST', '/voorraad/telling', { regels: [{ artikel_id: tas, geteld: 2, rollen_open: 1 }] })).status, 400);
+
+  // voorraadlijst: open rol aan open_pct (50 %)
+  const vandaag = new Date().toISOString().slice(0, 10);
+  const rij = ok(await vraag('GET', `/voorraad/voorraadlijst?datum=${vandaag}&open_pct=50`)).regels.find(r => r.artikel_id === tape);
+  assert.equal(rij.open, 1); assert.equal(rij.waarde, Math.round((2 * 0.85 + 0.85 / 2) * 100) / 100);
+
+  // opslaan zonder het veld: blijft aan; uitvinken: open rollen weg
+  const { open_bijhouden, ...zonder } = a;
+  ok(await vraag('PUT', `/voorraad/artikelen/${tape}`, zonder));
+  assert.equal(db.prepare('SELECT open_bijhouden FROM artikelen WHERE id = ?').get(tape).open_bijhouden, 1);
+  ok(await vraag('PUT', `/voorraad/artikelen/${tape}`, { ...a, open_bijhouden: false }));
+  const na = db.prepare('SELECT open_bijhouden, rollen_open FROM artikelen WHERE id = ?').get(tape);
+  assert.deepEqual({ ...na }, { open_bijhouden: 0, rollen_open: 0 });
+  assert.ok(open_bijhouden !== undefined);
+});
