@@ -6,6 +6,7 @@ import { ControlePaneel, Chip, Laden, Fout } from '../../schil/Weergaven.jsx';
 import { aantal, uitInvoer, datum } from '../../lib/formaat.js';
 import { ArtikelNaam, Kleurstaal } from './ArtikelenLijst.jsx';
 import { eenheid } from './artikel.js';
+import { useKolomFilter, KolomFilterBalk } from '../../components/KolomFilter.jsx';
 
 // Voorraadtelling (Odoo: "Physical Inventory"): tel wat er ligt, vul het
 // getelde aantal in, en boek alle verschillen in één keer als correctie.
@@ -37,20 +38,40 @@ export default function Voorraadtelling() {
   const ingevuld = Object.values(geteld).some(v => String(v).trim() !== '') || openGewijzigd.length > 0;
   useEffect(() => { zetVuil(ingevuld); return () => zetVuil(false); }, [ingevuld, zetVuil]);
 
-  const zichtbaar = artikelen.filter(a => {
+  const basis = artikelen.filter(a => {
     const q = zoek.trim().toLowerCase();
     return (!type || a.type === type) && (!enkelVerschil || teVerwerken.includes(a))
       && (!q || [a.weergave, a.categorie, a.locatie].some(v => String(v || '').toLowerCase().includes(q)));
   });
+  // 31-12: kolomfilters (zoals Excel); Geteld/Verschil volgen wat je invult
+  const groepVan = a => (a.type === 'filament' ? (a.merk || 'Filament') : 'Artikelen');
+  const kfKolommen = useMemo(() => {
+    const getal = t => { const g = uitInvoer(t); return g === null || Number.isNaN(g) ? null : g; };
+    return [
+      { id: 'naam', kop: 'Artikel', waarde: a => (a.type === 'filament' ? `${a.materiaal} · ${a.kleur}` : a.weergave) },
+      { id: 'groep', kop: 'Merk / groep', waarde: groepVan },
+      { id: 'categorie', kop: 'Categorie', waarde: a => a.categorie || null },
+      { id: 'locatie', kop: 'Locatie', waarde: a => a.locatie || null },
+      { id: 'gekocht', kop: 'Gekocht', getal: true, waarde: a => gekocht?.[a.id]?.gekocht ?? null },
+      { id: 'systeem', kop: 'Systeem', getal: true, waarde: a => a.voorraad },
+      { id: 'geteld', kop: 'Geteld', getal: true, waarde: a => getal(geteld[a.id]) },
+      { id: 'verschil', kop: 'Verschil', getal: true, waarde: a => { const g = getal(geteld[a.id]); return g === null ? null : Math.round((g - a.voorraad) * 1e4) / 1e4; } },
+      { id: 'open', kop: 'Open', getal: true, waarde: a => (a.type === 'filament' ? (a.rollen_open || 0) : null) },
+    ];
+  }, [geteld, gekocht]);
+  const kf = useKolomFilter(basis, kfKolommen, 'voorraad-telling');
+  const zichtbaar = kf.rijen;
 
-  // 23-12: filament per merk gegroepeerd (merk · materiaal soort · kleur), daarna de artikelen
+  // 23-12: filament per merk gegroepeerd (merk · materiaal soort · kleur), daarna de artikelen.
+  // 31-12: zelf gesorteerd op een kolom → één lijst zonder groepen (zoals Excel)
   const groepen = [];
-  for (const a of zichtbaar) {
+  if (kf.gesorteerd) groepen.push({ titel: null, rijen: zichtbaar });
+  else for (const a of zichtbaar) {
     const titel = a.type === 'filament' ? (a.merk || 'Filament') : 'Artikelen';
     const g = groepen.find(x => x.titel === titel) || (groepen.push({ titel, filament: a.type === 'filament', rijen: [] }), groepen.at(-1));
     g.rijen.push(a);
   }
-  groepen.sort((x, y) => (x.filament === y.filament ? x.titel.localeCompare(y.titel, 'nl', { sensitivity: 'base' }) : x.filament ? -1 : 1));
+  if (!kf.gesorteerd) groepen.sort((x, y) => (x.filament === y.filament ? x.titel.localeCompare(y.titel, 'nl', { sensitivity: 'base' }) : x.filament ? -1 : 1));
 
   async function verwerk() {
     if (ongeldig.length) { melding('Vul geldige aantallen in (getal ≥ 0) of laat het veld leeg.', 'fout'); return; }
@@ -112,16 +133,20 @@ export default function Voorraadtelling() {
       ) : (
         <div className="page">
           <div className="panel telling">
-            <div className="trij kop" aria-hidden="true"><span>Artikel</span><span className="r">Systeem</span><span className="r">Geteld</span><span className="r">Verschil</span><span className="c" title="Hoeveel rollen open / in gebruik">Open</span></div>
-            {groepen.map(g => <div key={g.titel}>
-            <div className="trij groep"><span>{g.titel} <span className="sub">({g.rijen.length})</span></span></div>
+            <KolomFilterBalk kf={kf} />
+            <div className="trij kop">
+              <span className="kf-reeks">{kf.kop('naam')}{kf.kop('groep')}{kf.kop('categorie')}{kf.kop('locatie')}{kf.kop('gekocht')}</span>
+              <span className="r">{kf.kop('systeem')}</span><span className="r">{kf.kop('geteld')}</span><span className="r">{kf.kop('verschil')}</span>
+              <span className="c" title="Hoeveel rollen open / in gebruik">{kf.kop('open')}</span></div>
+            {groepen.map(g => <div key={g.titel || 'alles'}>
+            {g.titel && <div className="trij groep"><span>{g.titel} <span className="sub">({g.rijen.length})</span></span></div>}
             {g.rijen.map(a => {
               const v = verschil(a);
               const fout2 = ongeldig.includes(a);
               return (
                 <div className="trij" key={a.id}>
                   <span className="art">{a.type === 'filament'
-                    ? <span className="artnaam"><Kleurstaal hex={a.kleur_hex} /><b>{a.materiaal} · {a.kleur}</b></span>
+                    ? <span className="artnaam"><Kleurstaal hex={a.kleur_hex} /><b>{kf.gesorteerd && a.merk ? `${a.merk} · ` : ''}{a.materiaal} · {a.kleur}</b></span>
                     : <ArtikelNaam a={a} />}
                     <span className="sub">{[a.categorie, a.locatie, a.type === 'filament' && a.rollen_open > 0 && a.rol_open_op ? `${a.rollen_open} open sinds ${datum(a.rol_open_op)}` : null].filter(Boolean).join(' · ') || ' '}</span>
                     {(() => {   // 24-12: gekocht en (na het tellen) verbruikt

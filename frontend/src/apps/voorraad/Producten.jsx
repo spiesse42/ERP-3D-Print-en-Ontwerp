@@ -5,6 +5,7 @@ import { useOmgeving, Dialoog } from '../../schil/Omgeving.jsx';
 import { ControlePaneel, Chip, Lijst, Laden, Fout } from '../../schil/Weergaven.jsx';
 import { euro, aantal } from '../../lib/formaat.js';
 import { PrintopdrachtDialoog } from './TeBestellen.jsx';
+import { FilterTabel } from '../../components/KolomFilter.jsx';
 
 // Producten (06-10): de vaste producten (zelf geprint, verkocht) met kost per
 // stuk (gemeten, anders geschat uit printprofiel + onderdelen), marge,
@@ -37,21 +38,14 @@ function WebshopDialoog({ onSluit, onKlaar }) {
       {!data && !fout && <Laden />}
       {data && <>
         <p className="note" style={{ marginTop: 0 }}>De webshop blijft de bron voor naam, prijs en foto; het ERP voor printprofiel, onderdelen, voorraad en kost. Nieuw = een artikel "Printen we zelf" (categorie onder "Webshop"); bestaand = naam en prijs bijwerken. Maatwerkproducten (offerte, configurator) staan standaard uit.</p>
-        <div className="tabelvak"><table className="mini">
-          <thead><tr><th><span className="sr-only">Kiezen</span></th><th>Webshop</th><th>Categorie</th><th className="r">Prijs</th><th>In het ERP</th></tr></thead>
-          <tbody>
-            {data.producten.map(p => (
-              <tr key={p.sleutel}>
-                <td><input type="checkbox" aria-label={`${p.naam} overnemen`} checked={keuze.has(p.sleutel)} disabled={p.status === 'gekoppeld'} onChange={() => wissel(p.sleutel)} /></td>
-                <td>{p.foto && <img src={`${p.foto}?w=64&h=64&fit=crop`} alt="" style={{ width: 32, height: 32, objectFit: 'cover', borderRadius: 4, verticalAlign: 'middle', marginRight: 8 }} />}<b>{p.naam}</b>
-                  {p.maatwerk && <span className="sub"> · maatwerk</span>}{p.verborgen && <span className="sub"> · verborgen</span>}{p.binnenkort && <span className="sub"> · binnenkort</span>}</td>
-                <td className="sub">{p.categorie || '—'}</td>
-                <td className="r num">{p.prijs != null ? `${p.vanaf ? 'vanaf ' : ''}${euro(p.prijs)}` : '—'}</td>
-                <td><span className={`badge ${STATUS[p.status][1]}`}>{STATUS[p.status][0]}</span>{p.verschil.length > 0 && <div className="sub">{p.verschil.join(' · ')}</div>}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table></div>
+        <FilterTabel rijen={data.producten} opslag="voorraad-producten" sleutel={p => p.sleutel} kolommen={[
+          { id: 'kies', kop: null, waarde: p => p.sleutel, cel: p => <input type="checkbox" aria-label={`${p.naam} overnemen`} checked={keuze.has(p.sleutel)} disabled={p.status === 'gekoppeld'} onChange={() => wissel(p.sleutel)} /> },
+          { id: 'naam', kop: 'Webshop', waarde: p => p.naam, cel: p => <>{p.foto && <img src={`${p.foto}?w=64&h=64&fit=crop`} alt="" style={{ width: 32, height: 32, objectFit: 'cover', borderRadius: 4, verticalAlign: 'middle', marginRight: 8 }} />}<b>{p.naam}</b>
+            {p.maatwerk && <span className="sub"> · maatwerk</span>}{p.verborgen && <span className="sub"> · verborgen</span>}{p.binnenkort && <span className="sub"> · binnenkort</span>}</> },
+          { id: 'categorie', kop: 'Categorie', waarde: p => p.categorie || null, cel: p => <span className="sub">{p.categorie || '—'}</span> },
+          { id: 'prijs', kop: 'Prijs', getal: true, klasse: 'r num', waarde: p => p.prijs ?? null, cel: p => (p.prijs != null ? `${p.vanaf ? 'vanaf ' : ''}${euro(p.prijs)}` : '—') },
+          { id: 'status', kop: 'In het ERP', waarde: p => STATUS[p.status][0], cel: p => <><span className={`badge ${STATUS[p.status][1]}`}>{STATUS[p.status][0]}</span>{p.verschil.length > 0 && <div className="sub">{p.verschil.join(' · ')}</div>}</> },
+        ]} />
         {data.weg.length > 0 && <p className="note">Niet meer in de webshop: {data.weg.map(a => a.naam).join(', ')}. Archiveer ze in het ERP of koppel ze los (artikel → Webshop).</p>}
       </>}
     </Dialoog>

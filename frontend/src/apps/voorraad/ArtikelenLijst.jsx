@@ -7,6 +7,7 @@ import { ControlePaneel, Chip, Lijst, Kaarten, Laden, Fout, initialen, avatarKle
 import { euro, aantal } from '../../lib/formaat.js';
 import { TYPE_LABEL, STATUS, vinkjesTekst, eenheid } from './artikel.js';
 import MapImport from './MapImport.jsx';
+import { useKolomFilter, KolomFilterBalk } from '../../components/KolomFilter.jsx';
 import WebshopBulk from './WebshopBulk.jsx';
 
 const TYPES = [['filament', 'Filament'], ['artikel', 'Artikelen'], ['dienst', 'Diensten']];
@@ -78,6 +79,18 @@ function PrijsCel({ a, onBewaard }) {
     onKeyDown={stop}>{a.verkoopprijs != null ? euro(a.verkoopprijs) : <span className="sub">+ prijs</span>}</button>;
 }
 
+// 31-12: kolomfilters (zoals Excel)
+const KF_ARTIKELEN = [
+  { id: 'naam', kop: 'Naam', waarde: a => a.weergave },
+  { id: 'categorie', kop: 'Categorie', waarde: a => a.categorie || null },
+  { id: 'type', kop: 'Type', waarde: a => TYPE_LABEL[a.type] },
+  { id: 'voorraad', kop: 'Voorraad', getal: true, waarde: a => (a.type === 'dienst' ? null : a.voorraad) },
+  { id: 'minmax', kop: 'Min – max', waarde: a => (a.type === 'dienst' || minMax(a) === '—' ? null : minMax(a)) },
+  { id: 'status', kop: 'Status', waarde: a => (a.type === 'dienst' ? null : STATUS[a.status ?? 'geen']?.[1] ?? null) },
+  { id: 'kost', kop: 'Kost', getal: true, waarde: a => a.kost?.bedrag ?? null },
+  { id: 'prijs', kop: 'Verkoopprijs', getal: true, waarde: a => (a.type === 'filament' ? a.verkoopprijs_per_kg : a.wordt_verkocht ? a.verkoopprijs : null) ?? null },
+];
+
 export default function ArtikelenLijst() {
   const { navigeer } = useOmgeving();
   const [params] = useSearchParams();
@@ -87,7 +100,6 @@ export default function ArtikelenLijst() {
   const [archief, setArchief] = useState(false);
   const [groep, setGroep] = useState(() => onthoud('artikelen.groep', 'geen'));
   const [weergave, setWeergaveState] = useState(() => onthoud('artikelen.weergave', 'lijst'));
-  const [sortering, setSortering] = useState({ kolom: 1, op: true });
   const { data, fout, laden, herlaad } = useData(archief ? '/voorraad/artikelen?archief=1' : '/voorraad/artikelen');
   const { melding: meldingLijst, bevestig: bevestigLijst } = useOmgeving();
   // 23-10: per webshopkeuze (maat/model) een eigen artikel
@@ -103,33 +115,35 @@ export default function ArtikelenLijst() {
   const setWeergave = w => { setWeergaveState(w); bewaar('artikelen.weergave', w); };
   const kiesGroep = g => { setGroep(g); bewaar('artikelen.groep', g); };
 
+  const basis = useMemo(() => {
+    if (!data) return [];
+    const q = zoek.trim().toLowerCase();
+    return data.filter(a => (!type || a.type === type)
+      && (!onderMin || a.status === 'bestellen')
+      && (!q || [a.weergave, a.categorie, a.locatie, a.notities].some(v => String(v || '').toLowerCase().includes(q))));
+  }, [data, zoek, type, onderMin]);
+  const kf = useKolomFilter(basis, KF_ARTIKELEN, 'voorraad-artikelen');
+
   const kolommen = [
     { kop: <span className="sr-only">Foto</span>, cel: a => <FotoCel a={a} onToon={setFoto} /> },
-    { kop: 'Naam', cel: a => <ArtikelNaam a={a} />, sorteer: a => a.weergave.toLowerCase() },
-    { kop: 'Categorie', cel: a => a.categorie || <span className="sub">—</span>, sorteer: a => (a.categorie || '').toLowerCase() },
-    { kop: 'Type', cel: a => <>{TYPE_LABEL[a.type]}<div className="sub">{vinkjesTekst(a)}</div></>, sorteer: a => a.type },
-    { kop: 'Voorraad', klasse: 'r num', cel: a => (a.type === 'dienst' ? <span className="sub">—</span> : <>{aantal(a.voorraad)} <span className="sub">{eenheid(a.voorraad, a.eenheid)}</span>{a.besteld > 0 && <div className="sub">+{aantal(a.besteld)} besteld</div>}{a.in_productie > 0 && <div className="sub">+{aantal(a.in_productie)} in productie</div>}</>), sorteer: a => (a.type === 'dienst' ? -1 : a.voorraad) },
-    { kop: 'Min – max', klasse: 'r num', cel: a => (a.type === 'dienst' ? <span className="sub">—</span> : minMax(a)) },
-    { kop: 'Status', cel: a => <StatusBadge status={a.status} />, sorteer: a => ['bestellen', 'besteld', 'in_productie', 'ok', 'geen'].indexOf(a.status ?? 'geen') },
-    { kop: 'Kost', klasse: 'r num', cel: a => <KostCel a={a} />, sorteer: a => a.kost?.bedrag ?? -1 },
-    { kop: 'Verkoopprijs', klasse: 'r num', cel: a => <PrijsCel a={a} onBewaard={herlaad} />, sorteer: a => (a.type === 'filament' ? a.verkoopprijs_per_kg : a.verkoopprijs) ?? -1 },
+    { kop: kf.kop('naam'), cel: a => <ArtikelNaam a={a} /> },
+    { kop: kf.kop('categorie'), cel: a => a.categorie || <span className="sub">—</span> },
+    { kop: kf.kop('type'), cel: a => <>{TYPE_LABEL[a.type]}<div className="sub">{vinkjesTekst(a)}</div></> },
+    { kop: kf.kop('voorraad'), klasse: 'r num', cel: a => (a.type === 'dienst' ? <span className="sub">—</span> : <>{aantal(a.voorraad)} <span className="sub">{eenheid(a.voorraad, a.eenheid)}</span>{a.besteld > 0 && <div className="sub">+{aantal(a.besteld)} besteld</div>}{a.in_productie > 0 && <div className="sub">+{aantal(a.in_productie)} in productie</div>}</>) },
+    { kop: kf.kop('minmax'), klasse: 'r num', cel: a => (a.type === 'dienst' ? <span className="sub">—</span> : minMax(a)) },
+    { kop: kf.kop('status'), cel: a => <StatusBadge status={a.status} /> },
+    { kop: kf.kop('kost'), klasse: 'r num', cel: a => <KostCel a={a} /> },
+    { kop: kf.kop('prijs'), klasse: 'r num', cel: a => <PrijsCel a={a} onBewaard={herlaad} /> },
   ];
 
   const groepen = useMemo(() => {
-    if (!data) return [];
-    const q = zoek.trim().toLowerCase();
-    let rijen = data.filter(a => (!type || a.type === type)
-      && (!onderMin || a.status === 'bestellen')
-      && (!q || [a.weergave, a.categorie, a.locatie, a.notities].some(v => String(v || '').toLowerCase().includes(q))));
-    const s = kolommen[sortering.kolom]?.sorteer;
-    if (s) rijen = [...rijen].sort((x, y) => { const p = s(x), q2 = s(y); return (p < q2 ? -1 : p > q2 ? 1 : 0) * (sortering.op ? 1 : -1); });
+    const rijen = kf.rijen;
     if (groep === 'geen') return [{ titel: null, rijen }];
     const sleutel = groep === 'type' ? (a => TYPE_LABEL[a.type]) : (a => a.categorie || 'Geen categorie');
     const m = new Map();
     rijen.forEach(a => { const g = sleutel(a); if (!m.has(g)) m.set(g, []); m.get(g).push(a); });
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], 'nl')).map(([titel, rijen]) => ({ titel, rijen }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, zoek, type, onderMin, groep, sortering]);
+  }, [kf.rijen, groep]);
 
   const aantalRijen = groepen.reduce((s, g) => s + g.rijen.length, 0);
   const facetten = [];
@@ -167,9 +181,9 @@ export default function ArtikelenLijst() {
         teller={data ? `${aantalRijen} / ${data.length}` : null}
         weergave={weergave} onWeergave={setWeergave}
       />
+      {weergave === 'lijst' && <KolomFilterBalk kf={kf} />}
       {fout ? <Fout tekst={fout} /> : !data && laden ? <Laden /> : weergave === 'lijst' ? (
         <Lijst kolommen={kolommen} groepen={groepen} sleutel={a => a.id} onOpen={open}
-          sortering={sortering} onSorteer={i => setSortering(s => ({ kolom: i, op: s.kolom === i ? !s.op : true }))}
           kaart={a => ({
             titel: <ArtikelNaam a={a} />,
             rechts: a.type === 'dienst' ? prijs(a) : <span className="num">{aantal(a.voorraad)} {eenheid(a.voorraad, a.eenheid)}</span>,

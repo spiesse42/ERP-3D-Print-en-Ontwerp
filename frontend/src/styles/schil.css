@@ -782,3 +782,28 @@ fieldset.regeleditor:disabled .filkeuze-pijl { display:none; }
 .trij .c input { text-align:center; }
 .trij.groep { display:block; background:var(--sunken); font-weight:700; font-size:13px; padding:6px 16px; }
 .trij .c input.gewijzigd { font-weight:700; color:var(--accent-deep, var(--accent)); }
+
+/* 31-12: kolomfilter (sorteren/filteren per kolom, zoals Excel) */
+.kf-kop { display:inline-flex; }
+.kf-knop { background:none; border:0; padding:2px 4px; margin:-2px -4px; border-radius:var(--radius); font:inherit; font-weight:700; color:inherit; display:inline-flex; gap:5px; align-items:center; }
+.kf-knop:hover, .kf-knop[aria-expanded="true"] { background:var(--sunken); color:var(--ink); }
+.kf-knop .kf-ico { font-size:10px; opacity:.55; }
+.kf-knop.aan, .kf-knop.gesorteerd { color:var(--accent-deep); }
+.kf-knop.aan .kf-ico, .kf-knop.gesorteerd .kf-ico { opacity:1; }
+.kf-menu { position:fixed; z-index:60; background:var(--surface); border:1px solid var(--line-strong); border-radius:var(--radius-lg); box-shadow:var(--shadow); padding:10px; display:flex; flex-direction:column; gap:8px; font-size:13px; font-weight:400; color:var(--ink); text-align:left; white-space:normal; }
+.kf-sort { display:flex; flex-direction:column; gap:2px; }
+.kf-sort button { text-align:left; background:none; border:0; padding:6px 8px; border-radius:var(--radius); }
+.kf-sort button:hover { background:var(--sunken); }
+.kf-sort button.aan { background:var(--accent-dim); font-weight:700; }
+.kf-bereik { display:flex; gap:8px; }
+.kf-bereik label { display:flex; flex-direction:column; gap:2px; font-size:12px; color:var(--muted); flex:1; }
+.kf-zoek { width:100%; }
+.kf-lijst { max-height:260px; overflow:auto; border:1px solid var(--line); border-radius:var(--radius); padding:4px 6px; display:flex; flex-direction:column; }
+.kf-lijst label { display:flex; gap:6px; align-items:center; padding:3px 0; cursor:pointer; }
+.kf-lijst .kf-w { flex:1; min-width:0; overflow-wrap:anywhere; }
+.kf-lijst .kf-alles { border-bottom:1px solid var(--line); margin-bottom:2px; font-weight:700; }
+.kf-voet { display:flex; gap:6px; justify-content:flex-end; flex-wrap:wrap; }
+.kf-balk { display:flex; gap:12px; align-items:center; padding:6px 16px; font-size:12.5px; background:var(--accent-dim); color:var(--accent-deep); border-radius:var(--radius); }
+.kf-reeks { display:flex; flex-wrap:wrap; gap:4px 14px; }
+.trij.kop .r .kf-kop { justify-content:flex-end; }
+.kf-menu input.kf-zoek { text-align:left; }
