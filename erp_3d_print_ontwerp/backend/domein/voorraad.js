@@ -132,7 +132,8 @@ export function teBestellen(db) {
         leverancier_id: lev?.leverancier_id ?? null,
         leverancier: lev?.leverancier ?? null,
         leverancier_code: lev?.productcode ?? null,
-        leverancier_prijs: lev?.laatste_prijs ?? null,
+        // 31-12: prijs per stuk (de leverancier kent de prijs per verpakking)
+        leverancier_prijs: lev?.laatste_prijs == null ? null : a.stuks_per_verpakking > 1 ? Math.round(lev.laatste_prijs / a.stuks_per_verpakking * 10000) / 10000 : lev.laatste_prijs,
         voor_prints: voorPrints > 0 ? { rollen: voorPrints, tekort_g: prints.get(a.id).tekort_g, opdrachten: prints.get(a.id).opdrachten.length } : null,
       };
     });

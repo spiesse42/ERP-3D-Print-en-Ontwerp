@@ -636,7 +636,7 @@ function koppelFactuur(db, aankoopId, { levId, factuurnummer, bestelnummer, rege
   const perId = new Map(a.regels.map(r => [r.id, r]));
   const gebruikt = new Set();
   const updPrijs = db.prepare('UPDATE aankoop_regels SET prijs_per_eenheid = ?, aantal = ? WHERE id = ?');
-  const updPartij = db.prepare('UPDATE voorraad_partijen SET prijs_per_eenheid = ? WHERE aankoop_regel_id = ?');
+  const updPartij = db.prepare('UPDATE voorraad_partijen SET prijs_per_eenheid = ROUND(? / COALESCE((SELECT per_verpakking FROM aankoop_regels WHERE id = ?), 1), 4) WHERE aankoop_regel_id = ?');
   const ins = db.prepare(`INSERT INTO aankoop_regels (aankoop_id, volgorde, artikel_id, plaatshouder_materiaal_id, plaatshouder_kleur_id, omschrijving, aantal, prijs_per_eenheid, kost_soort, categorie_id, categorie_zelf)
     VALUES (?,?,?,?,?,?,?,?,?,?,?)`);
   const updCat = db.prepare('UPDATE aankoop_regels SET categorie_id = ?, categorie_zelf = 1 WHERE id = ?');
@@ -660,8 +660,8 @@ function koppelFactuur(db, aankoopId, { levId, factuurnummer, bestelnummer, rege
       updPrijs.run(r.prijs_per_eenheid, r.aantal, o.id);
       if (r.categorie_zelf && r.categorie_id) updCat.run(r.categorie_id, o.id);
       if (o.ontvangen > 0 && r.prijs_per_eenheid != null) {
-        updPartij.run(r.prijs_per_eenheid, o.id);
-        if (o.artikel_id) werkPrijzenBij(db, o.artikel_id, levId, r.prijs_per_eenheid);
+        updPartij.run(r.prijs_per_eenheid, o.id, o.id);
+        if (o.artikel_id) werkPrijzenBij(db, o.artikel_id, levId, r.prijs_per_eenheid, o.per_verpakking || 1);
       }
       bijgewerkt += 1;
     } else {
