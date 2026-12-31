@@ -83,3 +83,49 @@ test('S3. per artikel kiezen: grondstof of inventaris wint van de aankoopcategor
   await zet(bout, null);
   a = ok(await vraag('GET', `/voorraad/artikelen/${bout}`)); assert.equal(a.boekhouding, null, 'terug naar automatisch');
 });
+
+test('S4. "Artikel maken": kostregel in een voorraadpost wordt een artikel in voorraad (factuurdatum, factuurprijs)', async () => {
+  const db = getDb();
+  const voor = ok(await vraag('GET', '/voorraad/startoverzicht')).controles.gekocht_niet_in_voorraad;
+  const bubbel = voor.find(x => x.omschrijving === 'Bubbelfolie 10 m');
+  assert.ok(bubbel, JSON.stringify(voor));
+  const aankoop = db.prepare('SELECT datum FROM aankopen WHERE id = ?').get(bubbel.aankoop_id);
+
+  // onbekende of ongeldige regels: niets gebeurt
+  assert.equal((await vraag('POST', '/voorraad/startoverzicht/artikelen-maken', { regel_ids: [] })).status, 400);
+  assert.equal((await vraag('POST', '/voorraad/startoverzicht/artikelen-maken', { regel_ids: [bubbel.id, 999999] })).status, 400);
+  assert.equal(db.prepare('SELECT artikel_id FROM aankoop_regels WHERE id = ?').get(bubbel.id).artikel_id, null, 'alles of niets');
+
+  const { verslag } = ok(await vraag('POST', '/voorraad/startoverzicht/artikelen-maken', { regel_ids: [bubbel.id] }));
+  assert.equal(verslag.length, 1); assert.equal(verslag[0].nieuw, true);
+  const artikelId = verslag[0].artikel_id;
+  assert.equal(db.prepare('SELECT artikel_id FROM aankoop_regels WHERE id = ?').get(bubbel.id).artikel_id, artikelId);
+  const partij = db.prepare('SELECT * FROM voorraad_partijen WHERE aankoop_regel_id = ?').get(bubbel.id);
+  assert.equal(partij.artikel_id, artikelId); assert.equal(partij.aantal_resterend, 1); assert.equal(partij.prijs_per_eenheid, 7.9);
+  assert.equal(partij.ontvangen_op, aankoop.datum, 'op de factuurdatum');
+
+  const na = ok(await vraag('GET', '/voorraad/startoverzicht'));
+  assert.ok(!na.controles.gekocht_niet_in_voorraad.some(x => x.id === bubbel.id), 'uit de lijst');
+  const rij = na.regels.find(r => r.artikel_id === artikelId);
+  assert.equal(rij?.post, 'Verpakking', 'post volgt uit de aankoopcategorie');
+  assert.equal(rij.waarde, 7.9);
+
+  // tweede keer dezelfde regel: staat niet meer in de lijst
+  assert.equal((await vraag('POST', '/voorraad/startoverzicht/artikelen-maken', { regel_ids: [bubbel.id] })).status, 400);
+});
+
+test('S5. "Artikel maken" hergebruikt een bestaand artikel met dezelfde naam en rekent verpakkingen om naar stuks', async () => {
+  const db = getDb();
+  const lev = db.prepare("SELECT id FROM leveranciers WHERE naam = 'Winkel S'").get().id;
+  const ak = ok(await vraag('POST', '/inkoop/aankopen', { leverancier_id: lev, regels: [{ soort: 'kost', omschrijving: '  bubbelfolie   10 M ', aantal: 2, prijs_per_eenheid: 10 }] }), 201);
+  ok(await vraag('POST', `/inkoop/aankopen/${ak.id}/bestellen`, {}));
+  db.prepare(`UPDATE aankoop_regels SET categorie_id = (SELECT id FROM aankoop_categorieen WHERE sleutel = 'verpakking'), categorie_zelf = 1, per_verpakking = 5 WHERE aankoop_id = ?`).run(ak.id);
+  const regel = db.prepare('SELECT id FROM aankoop_regels WHERE aankoop_id = ?').get(ak.id).id;
+  const bestaand = db.prepare("SELECT id FROM artikelen WHERE naam = 'Bubbelfolie 10 m'").get().id;
+  const { verslag } = ok(await vraag('POST', '/voorraad/startoverzicht/artikelen-maken', { regel_ids: [regel] }));
+  assert.equal(verslag[0].artikel_id, bestaand); assert.equal(verslag[0].nieuw, false);
+  const partij = db.prepare('SELECT * FROM voorraad_partijen WHERE aankoop_regel_id = ?').get(regel);
+  assert.equal(partij.aantal_ontvangen, 10, '2 verpakkingen × 5 stuks'); assert.equal(partij.prijs_per_eenheid, 2);
+  const a = ok(await vraag('GET', `/inkoop/aankopen/${ak.id}`));
+  assert.equal(a.status, 'ontvangen');
+});

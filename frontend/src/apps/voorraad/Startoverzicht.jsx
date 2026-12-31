@@ -27,7 +27,9 @@ const kfRegels = art => [
   { id: 'prijs', kop: 'Prijs', getal: true, klasse: 'r num', waarde: r => r.prijs ?? null, cel: r => (r.prijs == null ? <span className="badge b-warn">geen</span> : euro(r.prijs)) },
   { id: 'waarde', kop: 'Waarde', getal: true, klasse: 'r num', waarde: r => r.waarde, label: v => euro(v) },
 ];
-const KF_KOST = [
+// 31-12: met een vinkje per regel voor "Artikel maken"
+const kfKost = (gekozen, wissel) => [
+  { id: 'kies', kop: null, waarde: x => x.id, cel: x => <input type="checkbox" aria-label={`${x.omschrijving} kiezen`} checked={gekozen.has(x.id)} onChange={() => wissel(x.id)} /> },
   { id: 'datum', kop: 'Datum', klasse: 'num', waarde: x => x.datum || null, label: v => datum(v) },
   { id: 'leverancier', kop: 'Leverancier', waarde: x => x.leverancier || null, cel: x => <>{x.leverancier || '—'}<div className="sub"><Link naar={`/inkoop/aankopen/${x.aankoop_id}`}>{x.nummer}</Link></div></> },
   { id: 'omschrijving', kop: 'Omschrijving', waarde: x => x.omschrijving || null, cel: x => <span style={{ overflowWrap: 'anywhere' }}>{x.omschrijving}</span> },
@@ -53,11 +55,29 @@ export default function Startoverzicht() {
   const { data: s, fout, laden, herlaad } = useData('/voorraad/startoverzicht');
   const { melding } = useOmgeving();
   const [toonPost, setToonPost] = useState(null);
+  const [gekozen, setGekozen] = useState(() => new Set());
+  const [bezig, setBezig] = useState(false);
   if (fout) return <Fout tekst={fout} />;
   if (!s) return laden ? <Laden /> : null;
   const c = s.controles;
   const prijsOk = async v => { try { await api.post('/filament/catalogus/prijs-ok', { partijen: v.partijen }); melding('Prijs bevestigd.'); await herlaad(); } catch (e) { melding(e.message, 'fout'); } };
   const art = id => `/voorraad/artikelen/${id}`;
+  // 31-12: gekozen kostregels → artikels in voorraad (enkel regels die nog in de lijst staan)
+  const kost = c.gekocht_niet_in_voorraad;
+  const keuze = kost.filter(x => gekozen.has(x.id));
+  const wissel = id => setGekozen(g => { const n = new Set(g); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const alles = kost.length > 0 && keuze.length === kost.length;
+  const artikelenMaken = async () => {
+    if (!keuze.length || bezig) return;
+    setBezig(true);
+    try {
+      const { verslag } = await api.post('/voorraad/startoverzicht/artikelen-maken', { regel_ids: keuze.map(x => x.id) });
+      const nieuw = verslag.filter(v => v.nieuw).length;
+      melding(`${verslag.length} regel${verslag.length === 1 ? '' : 's'} in voorraad geboekt (${nieuw} nieuw artikel${nieuw === 1 ? '' : 's'}${verslag.length - nieuw ? `, ${verslag.length - nieuw} bij een bestaand artikel` : ''}). Zet de aantallen recht in de Voorraadtelling.`);
+      setGekozen(new Set());
+      await herlaad();
+    } catch (e) { melding(e.message, 'fout'); } finally { setBezig(false); }
+  };
 
   return (
     <>
@@ -105,7 +125,14 @@ export default function Startoverzicht() {
         </Blok>
         <Blok titel="Gekocht als kost in een voorraadpost" n={c.gekocht_niet_in_voorraad.length} kleur="b-info" open={false}
           uitleg="Op een factuur als kost geboekt, maar in een post die als voorraad telt (bv. sleutelringen, verpakking). Heb je er nog van liggen? Maak er een artikel van en tel het in de voorraadtelling. Is het een gewone kost? Geef de regel een kost-categorie in Inkoop → Indelen.">
-          <FilterTabel rijen={c.gekocht_niet_in_voorraad} kolommen={KF_KOST} opslag="voorraad-start-kost" sleutel={x => x.id} />
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
+            <button type="button" className="btn klein" onClick={() => setGekozen(alles ? new Set() : new Set(kost.map(x => x.id)))}>{alles ? 'Niets kiezen' : 'Alles kiezen'}</button>
+            <button type="button" className="btn klein primary" disabled={!keuze.length || bezig} onClick={artikelenMaken}>
+              {bezig ? 'Bezig…' : `Artikel maken${keuze.length ? ` (${keuze.length})` : ''}`}
+            </button>
+            <span className="sub">Maakt van elke gekozen regel een artikel (of koppelt ze aan een artikel met dezelfde naam) en boekt het gekochte aantal in op de factuurdatum, aan de factuurprijs.</span>
+          </div>
+          <FilterTabel rijen={kost} kolommen={kfKost(gekozen, wissel)} opslag="voorraad-start-kost" sleutel={x => x.id} />
         </Blok>
         <Blok titel="Prijs niet uit een factuur (ter info)" n={c.niet_uit_factuur.length} kleur="b-neutral" open={false}
           uitleg="De prijs komt uit de telling of werd zelf ingevuld, niet van een aankoopfactuur. Klopt ze, dan hoef je niets te doen.">
