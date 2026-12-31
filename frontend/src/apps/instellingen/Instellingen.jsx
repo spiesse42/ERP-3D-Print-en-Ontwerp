@@ -11,6 +11,7 @@ import Proefberekening from './Proefberekening.jsx';
 import Prijsopbouw from './Prijsopbouw.jsx';
 import OntbrekendeGegevens from './OntbrekendeGegevens.jsx';
 import Nummering from './Nummering.jsx';
+import Jaarafsluiting from './Jaarafsluiting.jsx';
 
 const SECTIES = [
   ['tarieven', 'Tarieven'],
@@ -20,6 +21,7 @@ const SECTIES = [
   ['prijsopbouw', 'Prijsopbouw (afdrukken)'],
   ['bedrijf', 'Bedrijfsgegevens'],
   ['nummering', 'Nummering'],
+  ['jaarafsluiting', 'Jaarafsluiting'],
   ['integraties', 'Integraties'],
   ['ontbreekt', 'Ontbrekende gegevens'],
   ['onderhoud', 'Onderhoud'],
@@ -45,6 +47,7 @@ export default function Instellingen() {
           {sectie === 'bedrijf' && <Bedrijf />}
           {sectie === 'integraties' && <Integraties />}
           {sectie === 'nummering' && <Nummering />}
+          {sectie === 'jaarafsluiting' && <Jaarafsluiting />}
           {sectie === 'ontbreekt' && <OntbrekendeGegevens />}
           {sectie === 'onderhoud' && <Onderhoud />}
           {!huidige && <Fout tekst="Dit onderdeel bestaat niet." />}

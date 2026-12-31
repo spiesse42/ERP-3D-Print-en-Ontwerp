@@ -15,6 +15,7 @@ import multer from 'multer';
 import { tellingExcel, leesTellingExcel } from '../domein/tellinglijst.js';
 import { startoverzicht, artikelenUitKostregels } from '../domein/startoverzicht.js';
 import { aankopenVanArtikel, zetVerpakking } from '../domein/verpakking.js';
+import { markeerTelling } from '../domein/jaarafsluiting.js';
 
 const r = Router();
 
@@ -467,6 +468,7 @@ r.post('/telling', metFouten((req, res) => {
       // 23-12: rollen open, na het inboeken van de telling (nieuwe voorraad telt)
       if (r0.rollen_open !== undefined && zetRollenOpen(db, artikelId, r0.rollen_open).gewijzigd) open += 1;
     }
+    markeerTelling(db);   // 31-12: voor de jaarafsluiting (ook als niets afweek)
     return aangepast;
   })();
   res.json({ aangepast: uit, open });
