@@ -59,6 +59,7 @@ export default function OntvangDialoog({ aankoop, onSluit, onKlaar }) {
               <div className="wat">
                 <b>{r.weergave}</b>
                 <span className="sub">besteld {aantal(r.aantal)}{r.ontvangen > 0 ? ` · al ontvangen ${aantal(r.ontvangen)}` : ''} · open {aantal(r.openstaand)}</span>
+                {r.per_verpakking > 0 && r.per_verpakking !== 1 && <span className="sub">per verpakking van {aantal(r.per_verpakking)}: {aantal(Math.round((uitInvoer(l.aantal) || 0) * r.per_verpakking * 1e4) / 1e4)} stuks in voorraad</span>}
                 {r.soort === 'plaatshouder' && (
                   <div className="merkkeuze">
                     <select className="inp" aria-label={`Merk voor ${r.weergave}`} value={l.merk_id} onChange={zet(r.id, 'merk_id')}>

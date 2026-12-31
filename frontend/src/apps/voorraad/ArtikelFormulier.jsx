@@ -18,6 +18,7 @@ import WebshopFormulier from './WebshopFormulier.jsx';
 import Bijlagen from '../../schil/Bijlagen.jsx';
 import { BASE } from '../../lib/api.js';
 import Onderdelen from './Onderdelen.jsx';
+import ArtikelAankopen from './ArtikelAankopen.jsx';
 import { PrintopdrachtDialoog } from './TeBestellen.jsx';
 
 // Invoervelden op moduleniveau (niet genest), anders verliezen ze de focus.
@@ -173,6 +174,7 @@ export default function ArtikelFormulier() {
     ...(t === 'artikel' && form.zelf_geprint && origineel.zelf_geprint && !nieuw ? [['printprofiel', 'Printprofiel']] : []),
     ...(t === 'artikel' && origineel.wordt_verkocht && !nieuw ? [['onderdelen', 'Onderdelen']] : []),
     ...(!nieuw && (art?.webshop_slug || (t === 'artikel' && origineel.wordt_verkocht)) ? [['webshop', 'Webshop']] : []),
+    ...(!nieuw && t !== 'dienst' && (origineel.wordt_gekocht || art?.besteld > 0) ? [['aankopen', 'Aankopen']] : []),
     ...(form.wordt_gekocht ? [['inkoop', `Inkoop${form.leveranciers.length ? ` (${form.leveranciers.length})` : ''}`]] : []),
     ...(!nieuw ? [['bestanden', "Foto's & bestanden"]] : []),
     ['notities', 'Notities'],
@@ -453,6 +455,7 @@ export default function ArtikelFormulier() {
             )}
             {actieveTab === 'printprofiel' && <Printprofiel id={id} naam={form.naam} gewicht={art?.webshop_gewicht_g} onBijprinten={() => setBijprinten(true)} />}
             {actieveTab === 'onderdelen' && <Onderdelen id={id} />}
+            {actieveTab === 'aankopen' && art && <ArtikelAankopen art={art} onGewijzigd={herlaad} />}
             {actieveTab === 'bestanden' && <ArtikelBestanden id={id} />}
             {actieveTab === 'webshop' && <WebshopFormulier art={art} onKlaar={herlaad} />}
             {actieveTab === 'inkoop' && (

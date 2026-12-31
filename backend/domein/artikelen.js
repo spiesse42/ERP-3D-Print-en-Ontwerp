@@ -40,7 +40,7 @@ const SELECT = `
     FROM voorraad_partijen GROUP BY artikel_id
   ) v ON v.artikel_id = a.id
   LEFT JOIN (
-    SELECT r.artikel_id, SUM(MAX(r.aantal - COALESCE(o.ontvangen, 0), 0)) AS besteld
+    SELECT r.artikel_id, SUM(MAX(r.aantal * COALESCE(r.per_verpakking, 1) - COALESCE(o.ontvangen, 0), 0)) AS besteld
     FROM aankoop_regels r
     JOIN aankopen ak ON ak.id = r.aankoop_id AND ak.besteld_op IS NOT NULL AND ak.geannuleerd_op IS NULL AND ak.zonder_voorraad = 0
     LEFT JOIN (SELECT aankoop_regel_id, SUM(aantal_ontvangen) AS ontvangen FROM voorraad_partijen GROUP BY aankoop_regel_id) o

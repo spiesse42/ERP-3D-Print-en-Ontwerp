@@ -46,8 +46,9 @@ function leesRegels(db, aankoopId, zonderVoorraad = false) {
     SELECT r.*, a.type AS artikel_type, a.naam AS artikel_naam, a.eenheid, a.rol_g,
       m.naam AS merk, mat.naam AS materiaal, k.naam AS kleur, k.hex AS kleur_hex,
       pm.naam AS ph_materiaal, pk.naam AS ph_kleur, pk.hex AS ph_kleur_hex, ac.naam AS categorie, ac.telt_als AS categorie_telt_als,
-      COALESCE((SELECT SUM(p.aantal_ontvangen) FROM voorraad_partijen p WHERE p.aankoop_regel_id = r.id), 0) AS ontvangen,
-      COALESCE((SELECT SUM(p.aantal_ontvangen - p.aantal_resterend) FROM voorraad_partijen p WHERE p.aankoop_regel_id = r.id), 0) AS verbruikt
+      -- 31-12: in de eenheid van de regel (verpakkingen); de partijen tellen in stuks
+      COALESCE((SELECT SUM(p.aantal_ontvangen) FROM voorraad_partijen p WHERE p.aankoop_regel_id = r.id), 0) / COALESCE(r.per_verpakking, 1) AS ontvangen,
+      COALESCE((SELECT SUM(p.aantal_ontvangen - p.aantal_resterend) FROM voorraad_partijen p WHERE p.aankoop_regel_id = r.id), 0) / COALESCE(r.per_verpakking, 1) AS verbruikt
     FROM aankoop_regels r
     LEFT JOIN artikelen a ON a.id = r.artikel_id
     LEFT JOIN filament_types ft ON ft.id = a.filament_type_id
@@ -321,7 +322,9 @@ function filamentVoorPlaatshouder(db, regel, merkId, nieuwePrijsKg) {
 }
 
 // Laatste prijs bij de leverancier + inkoopprijs op het artikel bijwerken.
-export function werkPrijzenBij(db, artikelId, leverancierId, prijs) {
+// 31-12: f = stuks per verpakking: de leverancier houdt de prijs per verpakking,
+// het artikel de inkoopprijs per stuk.
+export function werkPrijzenBij(db, artikelId, leverancierId, prijs, f = 1) {
   if (prijs == null) return;
   const link = db.prepare('SELECT id FROM artikel_leveranciers WHERE artikel_id = ? AND leverancier_id = ? ORDER BY voorkeur DESC, id LIMIT 1').get(artikelId, leverancierId);
   if (link) {
@@ -330,8 +333,10 @@ export function werkPrijzenBij(db, artikelId, leverancierId, prijs) {
     const eerste = !db.prepare('SELECT 1 FROM artikel_leveranciers WHERE artikel_id = ?').get(artikelId);
     db.prepare('INSERT INTO artikel_leveranciers (artikel_id, leverancier_id, laatste_prijs, voorkeur) VALUES (?,?,?,?)').run(artikelId, leverancierId, prijs, eerste ? 1 : 0);
   }
-  db.prepare(`UPDATE artikelen SET inkoopprijs = ? WHERE id = ? AND type <> 'filament'`).run(prijs, artikelId);
+  db.prepare(`UPDATE artikelen SET inkoopprijs = ? WHERE id = ? AND type <> 'filament'`).run(f > 0 && f !== 1 ? rond4(prijs / f) : prijs, artikelId);
 }
+const rond4 = n => Math.round(n * 10000) / 10000;
+const perVerpakking = (stuk, f) => (stuk == null ? null : f > 1 ? rond(stuk * f) : stuk);
 
 // Ontvangen: [{ regel_id, aantal, merk_id?, nieuwe_prijs_per_kg? }], datum, locatie.
 // Een concept dat meteen ontvangen wordt (winkelaankoop), krijgt ook een besteldatum.
@@ -356,16 +361,19 @@ export function ontvang(db, aankoopId, lijnen, { datum = null, locatie = null } 
     if (!r.ontvangbaar) throw new DomeinFout(`${r.weergave}: deze regel heeft geen voorraad`);
     if (n > r.openstaand + 1e-9) throw new DomeinFout(`${r.weergave}: er staat nog maar ${String(r.openstaand).replace('.', ',')} open`);
     const artikelId = r.soort === 'plaatshouder' ? filamentVoorPlaatshouder(db, r, id(l.merk_id), l.nieuwe_prijs_per_kg) : r.artikel_id;
-    boekIn(db, { artikelId, aantal: n, prijs: r.prijs_per_eenheid, datum, locatie, reden: 'ontvangst',
-      aankoopRegelId: r.id, bronType: 'aankoop', bronId: aankoopId, notitie: a.nummer });
-    werkPrijzenBij(db, artikelId, a.leverancier_id, r.prijs_per_eenheid);
+    // 31-12: per verpakking gekocht (doos van 100) → in stuks in voorraad, prijs per stuk
+    const f = r.soort === 'artikel' && r.per_verpakking > 0 ? r.per_verpakking : 1;
+    boekIn(db, { artikelId, aantal: rond4(n * f), prijs: r.prijs_per_eenheid == null ? null : rond4(r.prijs_per_eenheid / f), datum, locatie, reden: 'ontvangst',
+      aankoopRegelId: r.id, bronType: 'aankoop', bronId: aankoopId, notitie: f !== 1 ? `${a.nummer} (${String(n).replace('.', ',')} × ${String(f).replace('.', ',')})` : a.nummer });
+    werkPrijzenBij(db, artikelId, a.leverancier_id, r.prijs_per_eenheid, f);
     const naam = r.soort === 'plaatshouder'
       ? weergaveNaam(db.prepare(`SELECT a.type, a.naam, m.naam merk, mat.naam materiaal, k.naam kleur FROM artikelen a
           JOIN filament_types ft ON ft.id = a.filament_type_id JOIN filament_merken m ON m.id = ft.merk_id
           JOIN filament_materialen mat ON mat.id = ft.materiaal_id JOIN filament_kleuren k ON k.id = a.kleur_id WHERE a.id = ?`).get(artikelId))
       : r.weergave;
-    logGebeurtenis(db, 'artikel', artikelId, 'voorraad', `+${String(n).replace('.', ',')} ontvangen via ${a.nummer}`);
-    verslag.push(`${String(n).replace('.', ',')} × ${naam}`);
+    const stuks = f !== 1 ? ` (= ${String(rond4(n * f)).replace('.', ',')} stuks)` : '';
+    logGebeurtenis(db, 'artikel', artikelId, 'voorraad', `+${String(n).replace('.', ',')}${f !== 1 ? ` verpakking${n === 1 ? '' : 'en'}` : ''}${stuks} ontvangen via ${a.nummer}`);
+    verslag.push(`${String(n).replace('.', ',')} × ${naam}${stuks}`);
   }
   if (!verslag.length) throw new DomeinFout('Vul bij minstens één regel een aantal in');
   if (!a.besteld_op) db.prepare('UPDATE aankopen SET besteld_op = COALESCE(?, date(\'now\')) WHERE id = ?').run(datum, aankoopId);
@@ -385,13 +393,15 @@ export function bestellingenMaken(db, lijst) {
     const aantal = optioneelGetal(x?.aantal);
     if (!Number.isInteger(artikelId)) throw new DomeinFout('Ongeldig artikel');
     if (aantal === null || Number.isNaN(aantal) || aantal <= 0) throw new DomeinFout('Aantal moet groter zijn dan 0');
-    const art = db.prepare('SELECT id, type, inkoopprijs, gearchiveerd FROM artikelen WHERE id = ?').get(artikelId);
+    const art = db.prepare('SELECT id, type, inkoopprijs, gearchiveerd, stuks_per_verpakking FROM artikelen WHERE id = ?').get(artikelId);
     if (!art || art.type === 'dienst') throw new DomeinFout('Dit artikel kan niet besteld worden');
     const lev = db.prepare('SELECT leverancier_id, laatste_prijs FROM artikel_leveranciers WHERE artikel_id = ? ORDER BY voorkeur DESC, id LIMIT 1').get(artikelId);
     const sleutel = lev?.leverancier_id ?? 0;
     if (!groepen.has(sleutel)) groepen.set(sleutel, []);
     groepen.get(sleutel).push({ artikel_id: artikelId, plaatshouder_materiaal_id: null, plaatshouder_kleur_id: null, omschrijving: null,
-      aantal: rond(aantal), prijs_per_eenheid: lev?.laatste_prijs ?? art.inkoopprijs ?? laatstePrijs(db, artikelId) });
+      // 31-12: voorstel in stuks → bestellen per verpakking (naar boven afgerond)
+      aantal: art.stuks_per_verpakking > 1 ? Math.ceil(aantal / art.stuks_per_verpakking - 1e-9) : rond(aantal),
+      prijs_per_eenheid: lev?.laatste_prijs ?? perVerpakking(art.inkoopprijs ?? laatstePrijs(db, artikelId), art.stuks_per_verpakking) });
   }
   return [...groepen.entries()].map(([lev, regels]) => maakAankoop(db, { leverancier_id: lev || null, datum: null, extern_factuurnummer: null, notities: null }, regels));
 }
