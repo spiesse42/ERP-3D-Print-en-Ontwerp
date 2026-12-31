@@ -100,7 +100,8 @@ export default function Voorraadtelling() {
       const fd = new FormData(); fd.append('bestand', bestand);
       const r = await api.upload('/voorraad/telling/inlezen', fd);
       setGeteld(g => ({ ...g, ...Object.fromEntries(r.regels.map(x => [x.artikel_id, String(x.geteld).replace('.', ',')])) }));
-      melding(`${r.regels.length} getelde artikel(en) ingelezen.${r.fouten.length ? ` Overgeslagen: ${r.fouten.join('; ')}.` : ''} Kijk na en kies "Telling verwerken".`, r.fouten.length ? 'fout' : undefined);
+      if (r.open?.length) setOpen(o => ({ ...o, ...Object.fromEntries(r.open.map(x => [x.artikel_id, String(x.rollen_open)])) }));   // 31-12
+      melding(`${r.regels.length} getelde artikel(en) ingelezen${r.open?.length ? `, bij ${r.open.length} een ander aantal rollen open` : ''}.${r.fouten.length ? ` Overgeslagen: ${r.fouten.join('; ')}.` : ''} Kijk na en kies "Telling verwerken".`, r.fouten.length ? 'fout' : undefined);
     } catch (e) { melding(e.message, 'fout'); }
     finally { setBezig(false); if (invoer.current) invoer.current.value = ''; }
   }
