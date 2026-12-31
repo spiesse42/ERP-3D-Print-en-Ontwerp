@@ -50,7 +50,7 @@ function klantBestaat(db, kop) {
 
 r.get('/', metFouten((req, res) => {
   const k = req.query.klant ? Number(req.query.klant) : null;
-  res.json(leesDossiers(getDb(), { archief: String(req.query.archief ?? '0'), klant_id: Number.isInteger(k) ? k : null }));
+  res.json(leesDossiers(getDb(), { archief: String(req.query.archief ?? '0'), klant_id: Number.isInteger(k) ? k : null, historiek: String(req.query.historiek ?? '0') }));
 }));
 
 r.get('/:id', (req, res) => {

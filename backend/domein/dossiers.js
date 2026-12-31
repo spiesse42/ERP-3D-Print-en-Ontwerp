@@ -425,7 +425,23 @@ export function volgendeStap(d) {
   return { soort: 'klaar', tekst: d.soort === 'eigen' ? 'Alles is geprint; de goede stuks staan in voorraad.' : 'Alles is geprint.', extra: [] };
 }
 
-export function leesDossiers(db, { archief = '0', klant_id = null } = {}) {
+// 31-12: afgesloten = niets meer te doen (betaald, gratis, afgerond, geannuleerd,
+// samengevoegd; afgerekend-maar-niet-betaald blijft open). Zulke dossiers van
+// vóór 1 januari van dit jaar staan niet meer in het gewone overzicht, enkel
+// onder "Historiek".
+const AFGESLOTEN = ['betaald', 'gratis', 'afgerond', 'geannuleerd', 'samengevoegd'];
+export function inHistoriek(d, { jaarStart = `${new Date().getFullYear()}-01-01` } = {}) {
+  if (!AFGESLOTEN.includes(d.fase)) return false;
+  // betaald/gratis maar nog te leveren of te printen: blijft zichtbaar
+  if (['betaald', 'gratis'].includes(d.fase) && (d.lever_status === 'geen' || d.lever_status === 'deels' || ['geen', 'gepland', 'productie'].includes(d.prod_status))) return false;
+  const tot = d.afgesloten_op || d.aangemaakt_op;
+  return !!tot && String(tot).slice(0, 10) < jaarStart;
+}
+
+// historiek: '0' = zonder historiek (dossierlijst), '1' = enkel historiek,
+// 'alle' (standaard: andere oproepers zoals Vandaag en Opvolging zien alles).
+// Met een klantfilter of in het archief: altijd alles.
+export function leesDossiers(db, { archief = '0', klant_id = null, historiek = 'alle' } = {}) {
   const waar = [];
   const par = [];
   if (archief === '1') waar.push('d.gearchiveerd = 1'); else if (archief !== 'alle') waar.push('d.gearchiveerd = 0');
@@ -435,6 +451,8 @@ export function leesDossiers(db, { archief = '0', klant_id = null } = {}) {
     FROM dossiers d LEFT JOIN klanten k ON k.id = d.klant_id
     ${waar.length ? `WHERE ${waar.join(' AND ')}` : ''} ORDER BY d.id DESC`).all(...par);
   const tarieven = getTarieven(db);   // één keer voor de hele lijst
+  const laatstGeprint = db.prepare(`SELECT MAX(po.voltooid_op) AS op FROM printopdrachten po
+    JOIN dossier_regels dr ON dr.id = po.dossier_regel_id WHERE dr.dossier_id = ?`);
   return rijen.map(d => {
     const b = d.aantal_regels ? berekenDossier(db, leesRegelsVan(db, d.id), 'schatting', tarieven, d.filament_inkoop, d.soort, d.klant_id) : { totaal: 0, volledig: true };
     const offerte = laatsteVerstuurde(offertesVan(db, d.id));
@@ -444,7 +462,15 @@ export function leesDossiers(db, { archief = '0', klant_id = null } = {}) {
     // 23-10: voorraad (eigen) heeft geen verkoopprijs → het bedrag is de geschatte productiekost
     const voorraad = d.soort === 'eigen';
     const totaal = voorraad ? (b.productiekost ? Math.round(b.productiekost.kost * 100) / 100 : 0) : b.totaal;
-    return { ...d, fase: faseVan(d, { offerte, lever, prod }), lever_status: lever, prod_status: prod, digitaal: lv.digitaal, heeft_ontwerp: lv.heeft_ontwerp, heeft_print: lv.heeft_print, totaal, volledig: b.volledig, bedrag_soort: voorraad ? 'kost' : 'prijs' };
+    const fase = faseVan(d, { offerte, lever, prod });
+    // wanneer het dossier afgesloten werd (voor de historiek)
+    const afgesloten_op = d.samengevoegd_op || d.geannuleerd_op || d.betaald_op || d.gratis_op || d.afgerekend_op
+      || (fase === 'afgerond' ? laatstGeprint.get(d.id)?.op || d.gestart_op : null) || null;
+    return { ...d, fase, afgesloten_op, lever_status: lever, prod_status: prod, digitaal: lv.digitaal, heeft_ontwerp: lv.heeft_ontwerp, heeft_print: lv.heeft_print, totaal, volledig: b.volledig, bedrag_soort: voorraad ? 'kost' : 'prijs' };
+  }).filter(d => {
+    if (archief === '1' || klant_id || historiek === 'alle') return true;
+    const h = inHistoriek(d);
+    return historiek === '1' ? h : !h;
   });
 }
 

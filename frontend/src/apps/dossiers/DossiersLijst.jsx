@@ -27,10 +27,11 @@ export default function DossiersLijst() {
   const [soort, setSoort] = useState(null);
   const [afTeRekenen, setAfTeRekenen] = useState(false);
   const [archief, setArchief] = useState(false);
+  const [historiek, setHistoriek] = useState(false);   // 31-12: afgesloten dossiers van vorige jaren
   const [ontwerp, setOntwerp] = useState(false);   // 19-11: enkel ontwerpdossiers
   const [weergave, setWeergaveState] = useState(() => onthoud('dossiers.weergave', 'kaarten'));
   const [sortering, setSortering] = useState({ kolom: 0, op: false });
-  const pad = `/dossiers?archief=${archief ? 1 : 0}${klantFilter ? `&klant=${klantFilter}` : ''}`;
+  const pad = `/dossiers?archief=${archief ? 1 : 0}&historiek=${historiek ? 1 : 0}${klantFilter ? `&klant=${klantFilter}` : ''}`;
   const { data, fout, laden } = useData(pad);
 
   function setWeergave(w) { setWeergaveState(w); bewaar('dossiers.weergave', w); }
@@ -64,11 +65,14 @@ export default function DossiersLijst() {
   if (afTeRekenen) facetten.push({ label: 'Nog af te rekenen', onWeg: () => setAfTeRekenen(false) });
   if (ontwerp) facetten.push({ label: 'Ontwerp', onWeg: () => setOntwerp(false) });
   if (archief) facetten.push({ label: 'Gearchiveerd', onWeg: () => setArchief(false) });
+  if (historiek) facetten.push({ label: 'Historiek', onWeg: () => setHistoriek(false) });
 
   const open = d => navigeer(`/dossiers/${d.id}`);
-  const leeg = data && data.length === 0 && !archief && !klantFilter
+  const leeg = data && data.length === 0 && !archief && !historiek && !klantFilter
     ? <><b>Nog geen dossiers.</b>Maak je eerste dossier aan met de knop Nieuw.</>
-    : <><b>Geen dossiers gevonden.</b>Pas je zoekopdracht of filters aan.</>;
+    : historiek && data && data.length === 0
+      ? <><b>Nog geen historiek.</b>Afgesloten dossiers (betaald, gratis, afgerond, geannuleerd) van vorige jaren komen hier terecht.</>
+      : <><b>Geen dossiers gevonden.</b>Pas je zoekopdracht of filters aan.</>;
   const kaart = d => ({
     titel: d.titel,
     rechts: <span className="num">{d.volledig ? euro(d.totaal) : '—'}</span>,
@@ -87,6 +91,7 @@ export default function DossiersLijst() {
           <Chip aan={afTeRekenen} onClick={() => setAfTeRekenen(a => !a)}>Nog af te rekenen</Chip>
           {Object.entries(SOORT).map(([w, l]) => <Chip key={w} aan={soort === w} onClick={() => setSoort(s => (s === w ? null : w))}>{l}</Chip>)}
           <Chip aan={ontwerp} onClick={() => setOntwerp(a => !a)}>Ontwerp</Chip>
+          <Chip aan={historiek} onClick={() => setHistoriek(h => !h)}>Historiek</Chip>
           <Chip aan={archief} onClick={() => setArchief(a => !a)}>Gearchiveerd</Chip>
         </>}
         teller={data ? `${rijen.length} / ${data.length}` : null}
