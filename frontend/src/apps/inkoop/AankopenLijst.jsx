@@ -29,7 +29,7 @@ export default function AankopenLijst() {
     { kop: 'Leverancier', cel: a => a.leverancier || <span className="sub">nog niet gekozen</span>, sorteer: a => (a.leverancier || '').toLowerCase() },
     { kop: 'Inhoud', cel: a => <span className="sub">{a.samenvatting || 'geen regels'}</span> },
     { kop: 'Factuurnr. leverancier', cel: a => a.extern_factuurnummer || <span className="sub">—</span> },
-    { kop: 'Status', cel: a => <AankoopStatus status={a.status} />, sorteer: a => Object.keys(STATUS).indexOf(a.status) },
+    { kop: 'Status', cel: a => <AankoopStatus status={a.status} zonderVoorraad={!!a.zonder_voorraad} />, sorteer: a => Object.keys(STATUS).indexOf(a.status) },
     { kop: 'Totaal', klasse: 'r num', cel: a => euro(a.totaal), sorteer: a => a.totaal },
   ];
 
@@ -75,7 +75,7 @@ export default function AankopenLijst() {
         <Lijst kolommen={kolommen} groepen={groepen} sleutel={a => a.id} onOpen={a => navigeer(`/inkoop/aankopen/${a.id}`)}
           sortering={sortering} onSorteer={i => setSortering(s => ({ kolom: i, op: s.kolom === i ? !s.op : true }))}
           kaart={a => ({ titel: <span className="mono">{a.nummer}</span>, rechts: <b className="num">{euro(a.totaal)}</b>,
-            regel: [a.leverancier, a.samenvatting].filter(Boolean).join(' · '), onder: datum(a.datum), badge: <AankoopStatus status={a.status} /> })}
+            regel: [a.leverancier, a.samenvatting].filter(Boolean).join(' · '), onder: datum(a.datum), badge: <AankoopStatus status={a.status} zonderVoorraad={!!a.zonder_voorraad} /> })}
           leeg={data.length === 0
             ? <><b>Nog geen aankopen.</b>Lees een factuur in, maak een aankoop met Nieuw, of via Voorraad → Te bestellen → Bestelling maken.</>
             : <><b>Geen aankopen gevonden.</b>Geannuleerde aankopen zie je via de filter "Geannuleerd".</>} />
