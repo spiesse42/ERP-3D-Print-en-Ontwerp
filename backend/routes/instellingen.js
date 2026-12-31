@@ -9,6 +9,7 @@ import { DomeinFout } from '../domein/hulp.js';
 import { reviewInfo } from '../documenten/review.js';
 import { kaartjeHtml } from '../documenten/reviewkaartje.js';
 import { htmlNaarPdf } from '../documenten/pdf.js';
+import { jaarafsluiting, vinkNummeringAf } from '../domein/jaarafsluiting.js';
 
 const r = Router();
 
@@ -46,6 +47,18 @@ r.get('/', (req, res) => {
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
+});
+
+// 31-12: jaarafsluiting — stappen rond de jaarwissel met hun stand
+r.get('/jaarafsluiting', (req, res) => {
+  try { res.json(jaarafsluiting(getDb(), req.query.jaar)); } catch (e) { res.status(e instanceof DomeinFout ? 400 : 500).json({ error: e.message }); }
+});
+r.post('/jaarafsluiting/:jaar/nummering', (req, res) => {
+  try {
+    const db = getDb();
+    vinkNummeringAf(db, req.params.jaar, req.body?.nagekeken !== false);
+    res.json(jaarafsluiting(db, req.params.jaar));
+  } catch (e) { res.status(e instanceof DomeinFout ? 400 : 500).json({ error: e.message }); }
 });
 
 // Meerdere instellingen in één keer: body = { sleutel: waarde, ... }.
