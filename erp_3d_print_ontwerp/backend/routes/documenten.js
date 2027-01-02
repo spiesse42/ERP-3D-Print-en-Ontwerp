@@ -7,7 +7,7 @@ import { DomeinFout } from '../domein/hulp.js';
 import { logGebeurtenis } from '../domein/historiek.js';
 import { volgendNummer } from '../domein/nummering.js';
 import { leesDossier, leesRegelsVan, berekenDossier, datumOk, bewaarRegels, leesRegels } from '../domein/dossiers.js';
-import { offertesVan, nummerMetVersie, documentInhoud, eenRegelInhoud, printregelsInhoud, controleerFotos, offerteFotos, leesStaffelKeuze, geldigheidDagen, plusDagen, maakWerkbon, isErpBonnetje, isErpFactuur, betaaltermijn } from '../domein/documenten.js';
+import { offertesVan, nummerMetVersie, documentInhoud, eenRegelInhoud, printregelsInhoud, groepenInhoud, leesGroepen, controleerGroepen, controleerFotos, offerteFotos, leesStaffelKeuze, geldigheidDagen, plusDagen, maakWerkbon, isErpBonnetje, isErpFactuur, betaaltermijn } from '../domein/documenten.js';
 import { getBedrijfsgegevens } from '../domein/hulp.js';
 import { berekenStaffel, leesAantallen, kanMeePerStuk, leesPrijzen } from '../domein/staffel.js';
 import { factuurHtml, factuurBestand, peppolVerplicht } from '../documenten/factuur.js';
@@ -86,11 +86,15 @@ r.post('/dossiers/:id/offertes', metFouten((req, res) => {
   db.transaction(() => {
     const nummer = vorige ? vorige.nummer : volgendNummer(db, 'OFF');
     const versie = vorige ? vorige.versie + 1 : 1;
-    db.prepare('INSERT INTO offertes (dossier_id, nummer, versie, geldig_tot, levertermijn, opmerking, een_regel, fotos, staffel) VALUES (?,?,?,?,?,?,?,?,?)')
+    // 02-01: groepen mee naar de nieuwe versie, zonder regels die intussen weg zijn
+    const groepen = (vorige?.groepen || []).map(g => ({ ...g, regel_ids: g.regel_ids.filter(id => d.regels.some(y => y.id === id && y.type === 'printen')) }))
+      .filter(g => g.regel_ids.length >= 2);
+    db.prepare('INSERT INTO offertes (dossier_id, nummer, versie, geldig_tot, levertermijn, opmerking, een_regel, fotos, staffel, groepen) VALUES (?,?,?,?,?,?,?,?,?,?)')
       .run(d.id, nummer, versie, plusDagen(vandaag(), geldigheidDagen(db)), vorige?.levertermijn ?? null, vorige?.opmerking ?? null,
         vorige?.een_regel ?? null, vorige?.fotos?.length ? JSON.stringify(vorige.fotos) : null,
         (st => (st.length ? JSON.stringify(st) : null))((vorige?.staffel || []).filter(x => d.regels.some(y => y.id === x.regel_id))
-          .map(x => ({ ...x, extra: (x.extra || []).filter(id => d.regels.some(y => y.id === id)) }))));
+          .map(x => ({ ...x, extra: (x.extra || []).filter(id => d.regels.some(y => y.id === id)) }))),
+        groepen.length ? JSON.stringify(groepen) : null);
     log(db, d.id, `Offerte ${nummerMetVersie({ nummer, versie })} aangemaakt (concept)`);
   })();
   res.status(201).json(leesDossier(db, d.id));
@@ -138,8 +142,11 @@ r.put('/offertes/:id', metFouten((req, res) => {
     });
     staffel = uit.length ? JSON.stringify(uit) : null;
   }
-  db.prepare('UPDATE offertes SET geldig_tot = ?, levertermijn = ?, opmerking = ?, een_regel = ?, fotos = ?, staffel = ? WHERE id = ?')
-    .run(geldig, tekst(req.body?.levertermijn), tekst(req.body?.opmerking), eenRegel, fotos, staffel, o.id);
+  // 02-01: groepen van printregels (ontbreekt het veld: blijft zoals het was)
+  const groepen = req.body?.groepen === undefined ? o.groepen
+    : (g => (g.length ? JSON.stringify(g) : null))(controleerGroepen(leesRegelsVan(db, d.id), req.body.groepen));
+  db.prepare('UPDATE offertes SET geldig_tot = ?, levertermijn = ?, opmerking = ?, een_regel = ?, fotos = ?, staffel = ?, groepen = ? WHERE id = ?')
+    .run(geldig, tekst(req.body?.levertermijn), tekst(req.body?.opmerking), eenRegel, fotos, staffel, groepen, o.id);
   res.json(leesDossier(db, d.id));
 }));
 
@@ -215,7 +222,8 @@ r.post('/offertes/:id/antwoord-ongedaan', metFouten((req, res) => {
 function offerteDocument(db, o, d, status) {
   const verstuurd = !!o.verstuurd_op;
   const basis = verstuurd ? JSON.parse(o.momentopname).document : documentInhoud(db, d, d.berekening);
-  const inhoud = o.een_regel ? printregelsInhoud(basis, o.een_regel) : basis;
+  // één regel voor alles gaat voor; anders de groepen (02-01)
+  const inhoud = o.een_regel ? printregelsInhoud(basis, o.een_regel) : o.groepen ? groepenInhoud(basis, leesGroepen(o.groepen)) : basis;
   // 21-11: prijs per aantal — verstuurd: zoals vastgelegd; concept: live
   const staffels = verstuurd ? basis.staffels || (basis.staffel ? [basis.staffel] : [])
     : leesStaffelKeuze(o.staffel).map(k => berekenStaffel(db, d, k.regel_id, k.aantallen, k.extra, k.prijzen));
