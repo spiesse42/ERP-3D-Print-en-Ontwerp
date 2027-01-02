@@ -27,10 +27,59 @@ function useActies({ vuil, herlaad }) {
 // 17-11: foto-bijlagen die op de pagina "Beelden" van de offerte kunnen
 const OFFERTE_FOTO = /^image\/(png|jpe?g|webp)$/;
 const vanOfferte = o => ({ geldig_tot: o.geldig_tot || '', levertermijn: o.levertermijn || '', opmerking: o.opmerking || '', een_regel: o.een_regel || '', fotos: o.fotos || [],
+  groepen: (o.groepen || []).map(g => ({ omschrijving: g.omschrijving, regel_ids: [...g.regel_ids] })),
   staffel: (o.staffel || []).map(x => ({ regel_id: x.regel_id, aantallen: x.aantallen.join(', '), extra: x.extra || [],
     prijzen: Object.fromEntries(Object.entries(x.prijzen || {}).map(([k, v]) => [k, String(v).replace('.', ',')])) })) });
 const zelfde = (a, b) => a.geldig_tot === b.geldig_tot && a.levertermijn === b.levertermijn && a.opmerking === b.opmerking && a.een_regel === b.een_regel
-  && a.fotos.length === b.fotos.length && a.fotos.every((x, i) => x === b.fotos[i]) && JSON.stringify(a.staffel) === JSON.stringify(b.staffel);
+  && a.fotos.length === b.fotos.length && a.fotos.every((x, i) => x === b.fotos[i]) && JSON.stringify(a.staffel) === JSON.stringify(b.staffel)
+  && JSON.stringify(a.groepen) === JSON.stringify(b.groepen);
+
+// 02-01: printregels in groepen samenvoegen (bv. een print van 3 printplaten →
+// één regel met één prijs). Elke printregel zit in hoogstens één groep.
+function GroepenKeuze({ d, f, setF }) {
+  const print = d.regels.filter(r => r.type === 'printen');
+  const naam = r => r.omschrijving || 'Printwerk';
+  const zet = groepen => setF(x => ({ ...x, groepen }));
+  const lijst = f.groepen;
+  const bezet = id => lijst.findIndex(g => g.regel_ids.includes(id));
+  const wissel = (i, id) => zet(lijst.map((g, j) => (j !== i ? g : { ...g, regel_ids: g.regel_ids.includes(id) ? g.regel_ids.filter(x => x !== id) : [...g.regel_ids, id] })));
+  const vrij = print.filter(r => bezet(r.id) === -1).length;
+  return (
+    <div style={{ marginTop: 10 }}>
+      <label className="vinkje"><input type="checkbox" checked={lijst.length > 0}
+        onChange={e => zet(e.target.checked ? [{ omschrijving: '', regel_ids: [] }] : [])} /> Printregels per print samenvoegen (bv. een print van meerdere printplaten)</label>
+      {lijst.map((g, i) => {
+        const som = (d.berekening?.regels || []).filter(r => g.regel_ids.includes(r.id)).reduce((t, r) => t + (r._berekend?.eindbedrag ?? 0), 0);
+        return (
+          <div key={i} className="panel" style={{ margin: '8px 0 0', padding: 10 }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <input className="inp" aria-label={`Omschrijving groep ${i + 1}`} maxLength={200} placeholder="bv. Paashaas, 3D-print in 2 delen" value={g.omschrijving}
+                onChange={e => zet(lijst.map((x, j) => (j === i ? { ...x, omschrijving: e.target.value } : x)))} />
+              <span className="num" style={{ whiteSpace: 'nowrap' }}>{euro(Math.round(som * 100) / 100)}</span>
+              <button type="button" className="btn ghost" aria-label={`Groep ${i + 1} weghalen`} onClick={() => zet(lijst.filter((_, j) => j !== i))}><Icoon naam="kruis" maat={14} /></button>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px', marginTop: 6 }}>
+              {print.map(r => {
+                const b = bezet(r.id);
+                const hier = b === i;
+                return (
+                  <label key={r.id} className="vinkje" style={{ opacity: b !== -1 && !hier ? 0.45 : 1 }} title={b !== -1 && !hier ? `Zit al in groep ${b + 1}` : undefined}>
+                    <input type="checkbox" checked={hier} disabled={b !== -1 && !hier} onChange={() => wissel(i, r.id)} /> {naam(r)}
+                  </label>
+                );
+              })}
+            </div>
+            {g.regel_ids.length === 1 && <div className="sub" style={{ color: 'var(--crit, #b42318)' }}>Kies minstens 2 printregels.</div>}
+          </div>
+        );
+      })}
+      {lijst.length > 0 && <>
+        {vrij >= 2 && <button type="button" className="btn ghost" style={{ marginTop: 6 }} onClick={() => zet([...lijst, { omschrijving: '', regel_ids: [] }])}><Icoon naam="plus" maat={14} /> Groep toevoegen</button>}
+        <div className="sub" style={{ marginTop: 4 }}>Elke groep komt als één regel met één prijs op de offerte, met de afbeelding van de eerste printregel. Printregels zonder groep, ontwerp en andere regels blijven apart. Het totaal blijft gelijk.</div>
+      </>}
+    </div>
+  );
+}
 
 // 21-11: prijs per aantal (staffel) — per gekozen printregel een tabel; de
 // regel wordt herrekend voor andere aantallen. Live voorbeeld uit de backend,
@@ -133,6 +182,7 @@ function OfferteOpmaak({ d, o, f, setF }) {
           placeholder="bv. Beeld Sainte Geneviève, 3D-print in 3 delen, PETG, hoogte 60 cm" onChange={e => setF(x => ({ ...x, een_regel: e.target.value }))}
           onBlur={e => { if (!e.target.value.trim()) setF(x => ({ ...x, een_regel: d.titel || 'Printwerk' })); }} />}
         {samen && <div className="sub">Ontwerp, afwerking en andere regels blijven apart. Het totaal blijft gelijk.</div>}
+        {!samen && <GroepenKeuze d={d} f={f} setF={setF} />}
       </>}
       <StaffelKeuze d={d} f={f} setF={setF} />
       <div className="lbl" style={{ marginTop: 10 }}>Foto's op een aparte pagina "Beelden" {f.fotos.length > 0 && <span className="sub">({f.fotos.length} gekozen)</span>}</div>
@@ -158,7 +208,8 @@ function OfferteKaart({ d, o, doe, vuil, onMail }) {
   const [f, setF] = useState(() => vanOfferte(o));
   const fotosSleutel = (o.fotos || []).join(',');
   const staffelSleutel = JSON.stringify(o.staffel || []);
-  useEffect(() => { setF(vanOfferte(o)); }, [o.geldig_tot, o.levertermijn, o.opmerking, o.een_regel, fotosSleutel, staffelSleutel]); // eslint-disable-line react-hooks/exhaustive-deps
+  const groepenSleutel = JSON.stringify(o.groepen || []);
+  useEffect(() => { setF(vanOfferte(o)); }, [o.geldig_tot, o.levertermijn, o.opmerking, o.een_regel, fotosSleutel, staffelSleutel, groepenSleutel]); // eslint-disable-line react-hooks/exhaustive-deps
   const gewijzigd = concept && !zelfde(f, vanOfferte(o));
   const kanAntwoorden = o.status === 'verstuurd' || o.status === 'verlopen';
   const afgerekend = d.fase === 'afgerekend' || d.fase === 'betaald';
@@ -182,7 +233,8 @@ function OfferteKaart({ d, o, doe, vuil, onMail }) {
         </div>
       )}
       {!concept && o.opmerking && <div className="sub" style={{ marginTop: 4 }}>Opmerking: {o.opmerking}</div>}
-      {!concept && (o.een_regel || o.fotos?.length > 0 || o.staffel?.length > 0) && <div className="sub" style={{ marginTop: 4 }}>{[o.een_regel && `Printwerk als één regel: ${o.een_regel}`, o.fotos?.length && `${o.fotos.length} foto('s) op de pagina Beelden`, o.staffel?.length && `prijs per aantal voor ${o.staffel.length} printregel${o.staffel.length > 1 ? 's' : ''}`].filter(Boolean).join(' · ')}</div>}
+      {!concept && (o.een_regel || o.fotos?.length > 0 || o.staffel?.length > 0 || o.groepen?.length > 0) && <div className="sub" style={{ marginTop: 4 }}>{[o.een_regel && `Printwerk als één regel: ${o.een_regel}`,
+        !o.een_regel && o.groepen?.length && `samengevoegd: ${o.groepen.map(g => g.omschrijving).join(', ')}`, o.fotos?.length && `${o.fotos.length} foto('s) op de pagina Beelden`, o.staffel?.length && `prijs per aantal voor ${o.staffel.length} printregel${o.staffel.length > 1 ? 's' : ''}`].filter(Boolean).join(' · ')}</div>}
       <div className="doc-knoppen">
         {gewijzigd && <button type="button" className="btn primary" onClick={() => doe('put', `/offertes/${o.id}`, 'Offerte bewaard.', { body: f })}>Bewaren</button>}
         <button type="button" className="btn" disabled={gewijzigd} onClick={() => openPdf(`/offertes/${o.id}/pdf`)}><Icoon naam="lijst" maat={14} /> PDF</button>

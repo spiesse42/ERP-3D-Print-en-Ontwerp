@@ -31,7 +31,9 @@ async function vraag(methode, pad, body) {
 const ok = (r, s = 200) => { assert.equal(r.status, s, JSON.stringify(r.data)); return r.data; };
 const voorraad = id => getDb().prepare('SELECT COALESCE(SUM(aantal_resterend),0) v FROM voorraad_partijen WHERE artikel_id = ?').get(id).v;
 let egel, beeld10, ring, bestaand;
-const jaar = new Date().getFullYear();
+// vaste datums in 2026 (de voorraad staat op 2026-09-01); met het lopende jaar lagen de verkopen
+// in september/oktober vanaf januari in de toekomst en weigerde de server ze
+const jaar = 2026;
 
 test('W1. ophalen: rijen per product en maatvariant, status nieuw / zelfde naam', async () => {
   bestaand = ok(await vraag('POST', '/voorraad/artikelen', { type: 'artikel', naam: 'Sleutelhanger hond', zelf_geprint: true, wordt_verkocht: true, verkoopprijs: 4 }), 201).id;

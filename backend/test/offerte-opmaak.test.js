@@ -7,7 +7,7 @@ import { initDb, sluitDb, getDb } from '../db/index.js';
 import { maakApp } from '../app.js';
 import { sluitBrowser, vindBrowser } from '../documenten/pdf.js';
 import { documentHtml } from '../documenten/sjabloon.js';
-import { printregelsInhoud } from '../domein/documenten.js';
+import { printregelsInhoud, groepenInhoud } from '../domein/documenten.js';
 
 let server, basis;
 before(async () => {
@@ -111,4 +111,48 @@ test('O5. PDF: één regel en de foto-pagina', { skip: !vindBrowser() && 'geen C
   assert.equal(r.status, 200);
   const paginas = (r.pdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) || []).length;
   assert.equal(paginas, 2, 'offerte + pagina Beelden');
+});
+
+test('O-G1. groepen: printregels per groep als één regel (afbeelding van de eerste), rest apart, totaal gelijk', () => {
+  const inhoud = { regels: [
+    { omschrijving: 'Stoel deel 1', regel_id: 1, aantal: 1, per_stuk: 10, bedrag: 10, soort: 'printen', afbeelding: 'a' },
+    { omschrijving: 'Stoel deel 2', regel_id: 2, aantal: 1, per_stuk: 12.5, bedrag: 12.5, soort: 'printen', afbeelding: 'b' },
+    { omschrijving: 'Rooster', regel_id: 3, aantal: 1, per_stuk: 4, bedrag: 4, soort: 'printen' },
+    { omschrijving: 'Haas hoofd', regel_id: 4, aantal: 1, per_stuk: 7, bedrag: 7, soort: 'printen', afbeelding: 'c' },
+    { omschrijving: 'Haas oren', regel_id: 5, aantal: 1, per_stuk: 3.25, bedrag: 3.25, soort: 'printen' }], totaal: 36.75 };
+  const g = groepenInhoud(inhoud, [{ omschrijving: 'Stoel', regel_ids: [1, 2] }, { omschrijving: 'Paashaas', regel_ids: [5, 4] }]);
+  assert.deepEqual(g.regels.map(r => [r.omschrijving, r.bedrag, r.afbeelding ?? null]),
+    [['Stoel', 22.5, 'a'], ['Rooster', 4, null], ['Paashaas', 10.25, 'c']]);
+  assert.equal(g.totaal, 36.75); assert.equal(inhoud.regels.length, 5, 'origineel ongewijzigd');
+  assert.equal(groepenInhoud(inhoud, []), inhoud);
+});
+
+test('O-G2. groepen bewaren via de API: controle, bewaren en PDF', async () => {
+  const d = (await vraag('GET', `/dossiers/${dos.id}`)).data;
+  const print = d.regels.filter(r => r.type === 'printen').map(r => r.id);
+  const ontwerp = d.regels.find(r => r.type === 'ontwerp').id;
+  let c = d.offertes.find(x => x.status === 'concept');
+  if (!c) {
+    const n = await vraag('POST', `/dossiers/${dos.id}/offertes`);
+    assert.equal(n.status, 201, JSON.stringify(n.data));
+    c = n.data.offertes.find(x => x.status === 'concept');
+  }
+  assert.ok(c, 'concept-offerte');
+  // fouten
+  assert.match((await vraag('PUT', `/offertes/${c.id}`, { groepen: [{ omschrijving: 'A', regel_ids: [print[0]] }] })).data.error, /minstens 2/);
+  assert.match((await vraag('PUT', `/offertes/${c.id}`, { groepen: [{ omschrijving: 'A', regel_ids: [print[0], ontwerp] }] })).data.error, /Enkel printregels/);
+  assert.match((await vraag('PUT', `/offertes/${c.id}`, { groepen: [{ omschrijving: 'A', regel_ids: [print[0], print[1]] }, { omschrijving: 'B', regel_ids: [print[1], print[2]] }] })).data.error, /meer dan één groep/);
+  assert.match((await vraag('PUT', `/offertes/${c.id}`, { groepen: [{ omschrijving: ' ', regel_ids: [print[0], print[1]] }] })).data.error, /omschrijving/);
+  // goed
+  const r = await vraag('PUT', `/offertes/${c.id}`, { een_regel: '', groepen: [{ omschrijving: 'Beeld onderstuk', regel_ids: [print[0], print[1]] }] });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const x = r.data.offertes.find(y => y.id === c.id);
+  assert.deepEqual(x.groepen, [{ omschrijving: 'Beeld onderstuk', regel_ids: [print[0], print[1]] }]);
+  // zonder het veld: blijft
+  const r2 = await vraag('PUT', `/offertes/${c.id}`, { geldig_tot: x.geldig_tot });
+  assert.equal(r2.data.offertes.find(y => y.id === c.id).groepen.length, 1);
+  if (vindBrowser()) {
+    const pdf = await vraag('GET', `/offertes/${c.id}/pdf`);
+    assert.equal(pdf.status, 200); assert.ok(pdf.pdf.length > 1000);
+  }
 });

@@ -18,7 +18,7 @@ export function offertesVan(db, dossierId) {
   return rijen.map(o => {
     const m = o.momentopname ? JSON.parse(o.momentopname) : null;
     const { momentopname: _m, ...rest } = o;
-    return { ...rest, fotos: leesFotoIds(o.fotos), staffel: leesStaffelKeuze(o.staffel), status: offerteStatus(o, { nieuwereVersie: o.versie < hoogste && !o.aanvaard_op && !o.geweigerd_op }),
+    return { ...rest, fotos: leesFotoIds(o.fotos), staffel: leesStaffelKeuze(o.staffel), groepen: leesGroepen(o.groepen), status: offerteStatus(o, { nieuwereVersie: o.versie < hoogste && !o.aanvaard_op && !o.geweigerd_op }),
       weergave: nummerMetVersie(o), regels_api: m?.regels_api, document: m?.document };
   });
 }
@@ -85,6 +85,8 @@ export function documentInhoud(db, dossier, berekening) {
       afbeelding: r.type === 'printen' ? r.afbeelding || null : null,
       // 17-11: soort regel, om de printregels op de offerte samen te voegen
       soort: r.type,
+      // 02-01: om printregels in groepen samen te voegen (offerte)
+      regel_id: r.id ?? null,
       // 01-12: filament van de klant: wat en hoeveel aan te leveren
       ...(r.type === 'printen' && r.filament_klant ? { notitie: klantFilamentTekst(r.materialen) } : {}),
     };
@@ -124,6 +126,63 @@ export function printregelsInhoud(inhoud, omschrijving) {
   for (const r of inhoud.regels) {
     if (r.soort !== 'printen') regels.push(r);
     else if (r === print[0]) regels.push(een);
+  }
+  return { ...inhoud, regels };
+}
+
+// 02-01: printregels in groepen samenvoegen op de offerte (bv. een print van
+// 3 printplaten → één regel "Paashaas" met één prijs). Elke groep komt op de
+// plaats van haar eerste regel, met de afbeelding van die regel; de andere
+// regels blijven apart. Het totaal blijft exact gelijk.
+export const MAX_GROEPEN = 20;
+export function leesGroepen(waarde) {
+  try {
+    const a = JSON.parse(waarde || '[]');
+    return (Array.isArray(a) ? a : [])
+      .filter(g => g && typeof g.omschrijving === 'string' && Array.isArray(g.regel_ids))
+      .map(g => ({ omschrijving: g.omschrijving, regel_ids: g.regel_ids.filter(Number.isInteger) }));
+  } catch { return []; }
+}
+// Controle bij het bewaren: enkel printregels van dit dossier, elke regel in
+// hoogstens één groep, minstens 2 regels en een omschrijving per groep.
+export function controleerGroepen(regels, invoer) {
+  if (invoer == null) return [];
+  if (!Array.isArray(invoer)) throw new DomeinFout('Ongeldige lijst groepen');
+  if (invoer.length > MAX_GROEPEN) throw new DomeinFout(`Maximum ${MAX_GROEPEN} groepen op een offerte.`);
+  const gezien = new Set();
+  return invoer.map((g, i) => {
+    const omschrijving = String(g?.omschrijving ?? '').trim();
+    if (!omschrijving) throw new DomeinFout(`Geef groep ${i + 1} een omschrijving (bv. "Paashaas, 3 delen").`);
+    if (omschrijving.length > 200) throw new DomeinFout(`De omschrijving van groep ${i + 1} is te lang (maximum 200 tekens).`);
+    const ids = [...new Set((Array.isArray(g?.regel_ids) ? g.regel_ids : []).map(Number))];
+    for (const id of ids) {
+      const r = regels.find(x => x.id === id);
+      if (!r || r.type !== 'printen') throw new DomeinFout('Enkel printregels van dit dossier kunnen in een groep.');
+      if (gezien.has(id)) throw new DomeinFout(`"${r.omschrijving || 'Printwerk'}" staat in meer dan één groep.`);
+      gezien.add(id);
+    }
+    if (ids.length < 2) throw new DomeinFout(`Groep "${omschrijving}": kies minstens 2 printregels.`);
+    return { omschrijving, regel_ids: ids };
+  });
+}
+export function groepenInhoud(inhoud, groepen) {
+  const lijst = (groepen || []).filter(g => g.regel_ids?.length);
+  if (!lijst.length) return inhoud;
+  const groepVan = new Map();
+  lijst.forEach((g, i) => g.regel_ids.forEach(id => groepVan.set(id, i)));
+  const leden = lijst.map((_, i) => inhoud.regels.filter(r => r.regel_id != null && groepVan.get(r.regel_id) === i));
+  const samen = leden.map((rs, i) => {
+    if (!rs.length) return null;
+    const bedrag = rs.some(r => r.bedrag == null) ? null : Math.round(rs.reduce((t, r) => t + Number(r.bedrag), 0) * 100) / 100;
+    const notities = rs.map(r => r.notitie).filter(Boolean);
+    return { omschrijving: lijst[i].omschrijving, aantal: 1, per_stuk: bedrag, bedrag, uren: null,
+      afbeelding: rs.find(r => r.afbeelding)?.afbeelding || null, soort: 'printen', ...(notities.length ? { notitie: notities.join('; ') } : {}) };
+  });
+  const regels = [];
+  for (const r of inhoud.regels) {
+    const i = r.regel_id != null ? groepVan.get(r.regel_id) : undefined;
+    if (i === undefined) regels.push(r);
+    else if (r === leden[i][0] && samen[i]) regels.push(samen[i]);
   }
   return { ...inhoud, regels };
 }
